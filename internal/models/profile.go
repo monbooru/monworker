@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/monbooru/monworker/internal/shared/logx"
+	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 const profileSchemaVersion = 1
@@ -62,7 +63,7 @@ func (p Profile) validate() error {
 		{"pad", p.Pad, []string{"white_square", "mean_color_aspect", "fill"}},
 		{"activation", p.Activation, []string{"sigmoid_in_model", "logits"}},
 		{"label_format", p.LabelFormat, []string{"csv", "txt", "json"}},
-		{"category_scheme", p.CategoryScheme, []string{"wd14_numeric", "single_general", "name_string"}},
+		{"category_scheme", p.CategoryScheme, []string{worker.SchemeWD14Numeric, worker.SchemeSingleGeneral, worker.SchemeNameString}},
 	} {
 		if !slices.Contains(axis.allowed, axis.value) {
 			return fmt.Errorf("profile %q: bad %s %q", p.Name, axis.key, axis.value)
