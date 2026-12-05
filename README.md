@@ -78,11 +78,14 @@ The images are `latest` (CPU), `latest-cuda` (NVIDIA) and `latest-openvino` (Int
 | `MONWORKER_MONBOORU_URL` | | monbooru's address, to pair with |
 | `MONWORKER_NAME` | the host name | the name monbooru shows |
 | `MONWORKER_MODELS` | `./models` | the models directory |
+| `MONWORKER_CONFIG` | `./monworker.toml` | where its pairings are kept |
 | `MONWORKER_PROVIDER` | `cpu`; `cuda` and `openvino` in those images | `cpu`, `cuda`, `directml`, `openvino`, ... |
 | `MONWORKER_THREADS` | every core | threads the models may use |
 | `MONWORKER_PARALLEL` | 4 | images tagged at once |
 | `MONWORKER_IDLE_MINUTES` | 15 | minutes unused before the models are unloaded and the memory, VRAM included, is given back; 0 is half a minute |
 | `MONWORKER_LISTEN` | `0.0.0.0:8457` | address to listen on |
+
+The [documentation](https://monbooru.github.io/mondocs/advanced/workers.html#monworkers-settings) lists the other settings.
 
 ## Warning
 
