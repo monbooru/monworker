@@ -114,6 +114,8 @@ func TestStockMappingsKeepTheShippedRules(t *testing.T) {
 		{"wd-swinv2", "dakimakura_(medium)", "medium", "dakimakura"},
 		{"wd-swinv2", "monochrome", "medium", ""},
 		{"wd-swinv2", "comic", "medium", ""},
+		{"joytag", "tall_image", "", ""},
+		{"pixai-v1", "absurdres", "", ""},
 	} {
 		found := false
 		for _, m := range StockMappings("", c.tagger) {
@@ -131,7 +133,7 @@ func TestStockMappingsKeepTheShippedRules(t *testing.T) {
 	for _, m := range StockMappings(tmp, "camie-v2") {
 		rules[m.Source] = m.Category + "/" + m.Name
 	}
-	for src, want := range map[string]string{"rating_general": "rating/general", "rating_explicit": "rating/explicit", "year_2018": "year/2018", "greyscale": "medium/"} {
+	for src, want := range map[string]string{"rating_general": "rating/general", "rating_explicit": "rating/explicit", "year_2018": "year/2018", "greyscale": "medium/", "animated_png": "/"} {
 		if rules[src] != want {
 			t.Errorf("camie-v2 %s = %q, want %q", src, rules[src], want)
 		}
