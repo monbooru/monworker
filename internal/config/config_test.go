@@ -38,6 +38,28 @@ func TestParseRefusesWhatCannotRun(t *testing.T) {
 	}
 }
 
+func TestAMonbooruAddressWithoutASchemeIsHTTP(t *testing.T) {
+	for in, want := range map[string]string{
+		"127.0.0.1:8455":   "http://127.0.0.1:8455",
+		"nas:8455":         "http://nas:8455",
+		"nas":              "http://nas",
+		"[::1]:8455":       "http://[::1]:8455",
+		"http://nas:8455":  "http://nas:8455",
+		"https://booru.me": "https://booru.me",
+		"":                 "",
+	} {
+		c, err := Parse(nil, env(map[string]string{"MONWORKER_MONBOORU_URL": in}))
+		if err != nil || c.MonbooruURL != want {
+			t.Errorf("%q: %q, %v, want %q", in, c.MonbooruURL, err, want)
+		}
+	}
+	for _, in := range []string{"ftp://nas:8455", "http://", "//nas:8455", "nas 8455"} {
+		if _, err := Parse(nil, env(map[string]string{"MONWORKER_MONBOORU_URL": in})); err == nil {
+			t.Errorf("%q: parsed", in)
+		}
+	}
+}
+
 func TestANameIsWhatAPairingLabelTakes(t *testing.T) {
 	for in, want := range map[string]string{"gpu-box": "gpu-box", "gpu.lan": "gpu", "my box": "my-box", "": ""} {
 		if got := sanitizeName(in); got != want {
