@@ -60,6 +60,16 @@ func TestAMonbooruAddressWithoutASchemeIsHTTP(t *testing.T) {
 	}
 }
 
+func TestAnAdvertisedAddressWithoutASchemeIsHTTP(t *testing.T) {
+	c, err := Parse(nil, env(map[string]string{"MONWORKER_ADVERTISE": "gpu-box:8457"}))
+	if err != nil || c.Advertise != "http://gpu-box:8457" {
+		t.Errorf("advertise = %q, %v", c.Advertise, err)
+	}
+	if _, err := Parse(nil, env(map[string]string{"MONWORKER_ADVERTISE": "ftp://gpu-box"})); err == nil {
+		t.Error("ftp://gpu-box: parsed")
+	}
+}
+
 func TestANameIsWhatAPairingLabelTakes(t *testing.T) {
 	for in, want := range map[string]string{"gpu-box": "gpu-box", "gpu.lan": "gpu", "my box": "my-box", "": ""} {
 		if got := sanitizeName(in); got != want {

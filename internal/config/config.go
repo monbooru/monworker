@@ -116,6 +116,9 @@ func Parse(argv []string, getenv func(string) string) (Config, error) {
 	if err := httpAddress(&c.MonbooruURL); err != nil {
 		return c, fmt.Errorf("monbooru address %q (-monbooru, MONWORKER_MONBOORU_URL): %w", c.MonbooruURL, err)
 	}
+	if err := httpAddress(&c.Advertise); err != nil {
+		return c, fmt.Errorf("advertised address %q (-advertise, MONWORKER_ADVERTISE): %w", c.Advertise, err)
+	}
 	return c, nil
 }
 
