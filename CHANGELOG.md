@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.0.4] - 2026-12-05
+### Changed
+- The default mappings of pixai-v1, camie-v2 and joytag drop the labels that describe the file rather than the picture, such as `lowres`, `absurdres`, `tall_image` or `animated`. ([#265](https://github.com/monbooru/monbooru/issues/265))
+- The name (`MONWORKER_NAME`) takes letters, digits, `-` and `_`, 32 at most, as monbooru asks: a worker set to another name stops at start and says why, instead of monbooru refusing its offer.
+
+### Fixed
+- A monbooru address or an advertised address given without `http://` is read as http, instead of the pairing failing.
+
 ## [v1.0.3] - 2026-11-21
 ### Added
 - Frames can come as PNG, smaller than raw pixels on a slow link, with the same scores.
