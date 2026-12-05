@@ -94,6 +94,44 @@ func TestDescribeReadsTheSizeTheProfileGives(t *testing.T) {
 	}
 }
 
+func TestLabelsAreKeptUntilAFileOfTheirsChanges(t *testing.T) {
+	dir := t.TempDir()
+	f := installModel(t, dir, "kept", "id,name,category\n0,a,0\n1,b,4\n", "")
+	first, err := f.Labels(dir)
+	if err != nil || len(first.Labels) != 2 {
+		t.Fatalf("labels = %+v, %v", first, err)
+	}
+	fi, err := os.Stat(f.LabelPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, f.LabelPath(), []byte("id,name,category\n0,c,0\n1,d,4\n"), 0o644)
+	if err := os.Chtimes(f.LabelPath(), fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := f.Labels(dir); err != nil || again.ETag != first.ETag {
+		t.Errorf("a file of the same size and date was read again: %+v, %v", again, err)
+	}
+
+	later := fi.ModTime().Add(time.Second)
+	if err := os.Chtimes(f.LabelPath(), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if edited, err := f.Labels(dir); err != nil || edited.ETag == first.ETag || edited.Labels[0].Name != "c" {
+		t.Errorf("an edited label file: %+v, %v", edited, err)
+	}
+
+	mustWriteFile(t, filepath.Join(f.Dir, stockDispatch), []byte(`{"version":1,"rules":[{"source":"c","category":""}]}`), 0o644)
+	mapped, err := f.Labels(dir)
+	if err != nil || len(mapped.Mappings) != 1 {
+		t.Errorf("after a mapping file appeared: %+v, %v", mapped, err)
+	}
+	mustWriteFile(t, filepath.Join(f.Dir, "tagger.json"), []byte(`{"version": 1, "profile": {"category_scheme": "single_general"}}`), 0o644)
+	if l, err := Open(dir, "kept").Labels(dir); err != nil || l.CategoryScheme != "single_general" {
+		t.Errorf("after the profile changed: %+v, %v", l, err)
+	}
+}
+
 func TestScanSkipsFoldersWithoutModelFilesAndFlagsBadNames(t *testing.T) {
 	dir := t.TempDir()
 	installModel(t, dir, "good", "id,name,category\n0,a,0\n", "")
