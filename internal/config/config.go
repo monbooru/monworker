@@ -106,6 +106,8 @@ func Parse(argv []string, getenv func(string) string) (Config, error) {
 	if c.Name == "" {
 		host, _ := os.Hostname()
 		c.Name = cmp.Or(sanitizeName(host), "monworker")
+	} else if sanitizeName(c.Name) != c.Name || len(c.Name) > 32 {
+		return c, fmt.Errorf("name %q (-name, MONWORKER_NAME): letters, digits, - and _, 32 at most", c.Name)
 	}
 	if c.Cache == "" {
 		c.Cache = filepath.Dir(c.File)

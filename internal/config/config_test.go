@@ -28,6 +28,9 @@ func TestParseRefusesWhatCannotRun(t *testing.T) {
 		{"MONWORKER_PROVIDER": "vulkan"},
 		{"MONWORKER_THREADS": "-1"},
 		{"MONWORKER_LISTEN": "nowhere"},
+		{"MONWORKER_NAME": "gam ma"},
+		{"MONWORKER_NAME": "gpu.box"},
+		{"MONWORKER_NAME": "a-name-of-thirty-three-characters"},
 	} {
 		if _, err := Parse(nil, env(e)); err == nil {
 			t.Errorf("%v: parsed", e)
