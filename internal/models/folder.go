@@ -166,6 +166,15 @@ func (f Folder) Labels(modelsDir string) (worker.Labels, error) {
 	if f.Err != nil {
 		return worker.Labels{}, f.Err
 	}
+	fi, err := os.Stat(f.LabelPath())
+	if err != nil {
+		return worker.Labels{}, fmt.Errorf("read %s: %w", f.LabelFile, err)
+	}
+	profile, _ := json.Marshal(f.Profile)
+	key := labelsKey{fi.Size(), fi.ModTime(), string(profile), stockStamp(modelsDir, f.Name, stockDispatch)}
+	if held, ok := labelsByPath.Load(f.LabelPath()); ok && held.(heldLabels).key == key {
+		return held.(heldLabels).labels, nil
+	}
 	labels, err := ReadLabels(f.LabelPath(), f.Profile)
 	if err != nil {
 		return worker.Labels{}, fmt.Errorf("read %s: %w", f.LabelFile, err)
@@ -178,7 +187,33 @@ func (f Folder) Labels(modelsDir string) (worker.Labels, error) {
 		Mappings:       StockMappings(modelsDir, f.Name),
 	}
 	out.ETag = etagOf(out)
+	labelsByPath.Store(f.LabelPath(), heldLabels{key, out})
 	return out, nil
+}
+
+func stockStamp(modelsDir, name, file string) string {
+	if Builtin(name) {
+		return "embedded"
+	}
+	fi, err := os.Stat(filepath.Join(modelsDir, name, file))
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprint(fi.Size(), fi.ModTime().UnixNano())
+}
+
+var labelsByPath sync.Map
+
+type labelsKey struct {
+	size     int64
+	modTime  time.Time
+	profile  string
+	mappings string
+}
+
+type heldLabels struct {
+	key    labelsKey
+	labels worker.Labels
 }
 
 func etagOf(l worker.Labels) string {

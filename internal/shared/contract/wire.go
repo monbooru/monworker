@@ -37,12 +37,28 @@ type Folder struct {
 	Folders int    `json:"folders"`
 }
 
-// A folder listing is one level a page at a time, as the sidebar: a
-// {hash:4} layout holds tens of thousands of folders.
+// A folder listing is one level a page at a time: a {hash:4} layout holds
+// tens of thousands of folders.
 const (
 	FolderPageSize    = 500
 	FolderSearchLimit = 10
 	FolderSearchMax   = 100
+)
+
+// A tag matching a word as typed, named as it would be typed back: under
+// the category typed, else with its category unless general. Alias is the
+// alias it was found through, when the word matched that and not the tag.
+type TagSuggestion struct {
+	Name       string `json:"name"`
+	Category   string `json:"category"`
+	Color      string `json:"color"`
+	UsageCount int    `json:"usage_count"`
+	Alias      string `json:"alias,omitempty"`
+}
+
+const (
+	TagSuggestLimit = 10
+	TagSuggestMax   = 50
 )
 
 type GalleryRename struct {
@@ -190,8 +206,7 @@ type PostFields struct {
 	Original                  string    `json:"original,omitempty"`
 	ParentURL                 string    `json:"parent_url,omitempty"`
 	Notes                     []NoteBox `json:"notes,omitempty"`
-	// What the post says about the file it serves, which monbooru checks
-	// against the local file.
+	// What the post says about the file it serves.
 	PostWidth  int    `json:"post_width,omitempty"`
 	PostHeight int    `json:"post_height,omitempty"`
 	PostSize   int64  `json:"post_size,omitempty"`
@@ -212,13 +227,10 @@ type TagRulesRequest struct {
 	Names []TagName `json:"names"`
 }
 
-// TagRule is what one site does to a tag of that name when it arrives from
-// there.
 type TagRule struct {
-	Site   string `json:"site"`
-	Rule   string `json:"rule"`
-	Target string `json:"target,omitempty"`
-	// The rule that does it, as written, and its list.
+	Site          string `json:"site"`
+	Rule          string `json:"rule"`
+	Target        string `json:"target,omitempty"`
 	RuleKey       string `json:"rule_key,omitempty"`
 	RuleList      string `json:"rule_list,omitempty"`
 	Blacklist     string `json:"blacklist,omitempty"`

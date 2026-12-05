@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -106,11 +107,35 @@ func Parse(argv []string, getenv func(string) string) (Config, error) {
 	if c.Name == "" {
 		host, _ := os.Hostname()
 		c.Name = cmp.Or(sanitizeName(host), "monworker")
+	} else if sanitizeName(c.Name) != c.Name || len(c.Name) > 32 {
+		return c, fmt.Errorf("name %q (-name, MONWORKER_NAME): letters, digits, - and _, 32 at most", c.Name)
 	}
 	if c.Cache == "" {
 		c.Cache = filepath.Dir(c.File)
 	}
+	if err := httpAddress(&c.MonbooruURL); err != nil {
+		return c, fmt.Errorf("monbooru address %q (-monbooru, MONWORKER_MONBOORU_URL): %w", c.MonbooruURL, err)
+	}
+	if err := httpAddress(&c.Advertise); err != nil {
+		return c, fmt.Errorf("advertised address %q (-advertise, MONWORKER_ADVERTISE): %w", c.Advertise, err)
+	}
 	return c, nil
+}
+
+func httpAddress(s *string) error {
+	if *s == "" {
+		return nil
+	}
+	full := *s
+	if !strings.Contains(full, "://") {
+		full = "http://" + full
+	}
+	u, err := url.Parse(full)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("not an http or https address")
+	}
+	*s = full
+	return nil
 }
 
 func sanitizeName(s string) string {

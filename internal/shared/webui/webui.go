@@ -96,10 +96,12 @@ func Funcs(assetVersion string) template.FuncMap {
 		"dateOnly":    func(stamp string) string { date, _, _ := strings.Cut(stamp, "T"); return date },
 		"humanBytes":  HumanBytes,
 		"abbrevCount": AbbrevCount,
+		"catColor":    CategoryColor,
 		"minutesLeft": MinutesLeft,
 		"add":         func(a, b int) int { return a + b },
 		"sub":         func(a, b int) int { return a - b },
 		"wordmark":    Wordmark,
+		"fields":      strings.Fields,
 		"dict": func(pairs ...any) map[string]any {
 			m := make(map[string]any, len(pairs)/2)
 			for i := 0; i+1 < len(pairs); i += 2 {

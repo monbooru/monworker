@@ -23,6 +23,135 @@ function setFlashText(slot, kind, text) {
   slot.appendChild(d);
 }
 
+function handleSuggestKey(e, dropdownId) {
+  var dd = document.getElementById(dropdownId);
+  if (!dd) return;
+  var items = Array.from(dd.querySelectorAll('.suggest-item'));
+  var focused = dd.querySelector('.suggest-item.kbd-focused');
+  var idx = focused ? items.indexOf(focused) : -1;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    items.forEach(function(i){ i.classList.remove('kbd-focused'); });
+    idx = e.key === 'ArrowDown' ? Math.min(idx + 1, items.length - 1) : Math.max(idx - 1, 0);
+    if (idx >= 0) {
+      items[idx].classList.add('kbd-focused');
+      items[idx].scrollIntoView({ block: 'nearest' });
+    }
+  } else if (e.key === 'Enter' && focused) {
+    e.preventDefault();
+    focused.click();
+  } else if (e.key === 'Escape') {
+    // An open list takes this Escape, so a dialog around the input stays open.
+    if (dd.childElementCount > 0) e.preventDefault();
+    dd.innerHTML = '';
+  }
+}
+
+function clearSlots() {
+  for (var i = 0; i < arguments.length; i++) {
+    var el = document.getElementById(arguments[i]);
+    if (el) el.innerHTML = '';
+  }
+}
+
+// The suggestion lists, by dropdown id; each app adds its own. input is the
+// field the list answers. blurOnSubmit: after Enter the arrow keys drive the
+// page, not the input. clearOnEmpty: drop a swap landing on an input emptied
+// by an add, which keeps focus.
+var suggestPairs = {};
+
+function suggestDropdownOf(inputId) {
+  for (var ddId in suggestPairs) {
+    if (suggestPairs[ddId].input === inputId) return ddId;
+  }
+  return '';
+}
+
+function clearSuggestFresh(e) {
+  e.currentTarget.classList.remove('suggest-fresh');
+}
+
+// Resolved per event and delegated to document: some inputs live in
+// re-rendered fragments, where listeners on the first nodes would be
+// orphaned.
+document.addEventListener('click', function(e) {
+  for (var ddId in suggestPairs) {
+    var dd = document.getElementById(ddId);
+    if (dd && !dd.contains(e.target) && e.target.id !== suggestPairs[ddId].input) {
+      dd.innerHTML = '';
+    }
+  }
+});
+
+document.addEventListener('submit', function(e) {
+  for (var ddId in suggestPairs) {
+    var input = document.getElementById(suggestPairs[ddId].input);
+    if (!input || e.target !== input.form) continue;
+    clearSlots(ddId);
+    if (suggestPairs[ddId].blurOnSubmit) input.blur();
+  }
+});
+
+// A late response can land after a submit or a focus move, so it is dropped
+// unless the input still has focus. suggest-fresh holds off :hover until the
+// mouse moves, or the item under a still cursor looks picked.
+document.addEventListener('htmx:afterSwap', function(e) {
+  var pair = suggestPairs[e.target.id];
+  if (!pair) return;
+  var input = document.getElementById(pair.input);
+  if (document.activeElement !== input || (pair.clearOnEmpty && input.value === '')) { e.target.innerHTML = ''; return; }
+  e.target.classList.add('suggest-fresh');
+  e.target.addEventListener('mousemove', clearSuggestFresh, {once: true});
+});
+
+// Suggest endpoints answer 204 on no match, and htmx swaps nothing on a
+// 204, which would leave stale matches showing.
+document.addEventListener('htmx:afterRequest', function(e) {
+  if (!e.detail || !e.detail.elt) return;
+  var ddId = suggestDropdownOf(e.detail.elt.id);
+  if (!ddId) return;
+  if (e.detail.xhr && e.detail.xhr.status === 204) clearSlots(ddId);
+});
+
+function suggestInputOf(btn) {
+  var dd = btn.closest('.suggest-dropdown');
+  var input = dd && dd.parentElement && dd.parentElement.querySelector('input[type="text"]');
+  if (!input) return null;
+  dd.innerHTML = '';
+  return input;
+}
+
+// The word the caret sits in or at the end of; an input keeps its caret
+// while a click on a suggestion has the focus.
+function wordAtCaret(input) {
+  var v = input.value;
+  var at = input.selectionStart == null ? v.length : input.selectionStart;
+  var start = at, end = at;
+  while (start > 0 && !/\s/.test(v[start - 1])) start--;
+  while (end < v.length && !/\s/.test(v[end])) end++;
+  return {start: start, end: end, word: v.slice(start, end)};
+}
+
+// A field of several tags takes the pick in place of the word at the caret.
+function applyTagSuggest(btn) {
+  var tagName = btn.dataset.tagName;
+  if (!tagName) return;
+  var input = suggestInputOf(btn);
+  if (!input) return;
+  if (input.dataset.multiTags) {
+    var w = wordAtCaret(input);
+    var after = input.value.slice(w.end);
+    if (!/^\s/.test(after)) after = ' ' + after;
+    input.value = input.value.slice(0, w.start) + tagName + after;
+    input.focus();
+    var caret = w.start + tagName.length + 1;
+    input.setSelectionRange(caret, caret);
+    return;
+  }
+  input.value = tagName;
+  input.focus();
+}
+
 function writeStash(key, obj) {
   obj.t = Date.now();
   try { sessionStorage.setItem(key, JSON.stringify(obj)); } catch (e) {}
@@ -206,6 +335,26 @@ function openShortcutSheet() {
   return true;
 }
 
+// An open dialog keeps the page's keys off; ? still closes the sheet.
+function keyInDialog(e) {
+  if (!document.querySelector('dialog[open]')) return false;
+  var dlg = document.getElementById('shortcuts-help');
+  if (e.key === '?' && dlg && dlg.open) {
+    e.preventDefault();
+    dlg.close();
+  }
+  return true;
+}
+
+function toggleShortcutSheet(e) {
+  var dlg = document.getElementById('shortcuts-help');
+  if (!dlg) return false;
+  e.preventDefault();
+  if (dlg.open) dlg.close();
+  else openShortcutSheet();
+  return true;
+}
+
 document.addEventListener('click', function(e) {
   if (!e.target.closest || !e.target.closest('#shortcuts-all')) return;
   var dlg = document.getElementById('shortcuts-help');
@@ -270,6 +419,17 @@ document.body.addEventListener('htmx:sendError', function(e) {
   showUnansweredNotice();
 });
 
+// htmx swaps no error status, so a refused action would say nothing. A
+// handler that shows the refusal itself cancels the event.
+document.body.addEventListener('htmx:responseError', function(e) {
+  const xhr = e.detail.xhr;
+  const trigger = e.detail.elt && e.detail.elt.getAttribute && e.detail.elt.getAttribute('hx-trigger');
+  if (e.defaultPrevented || !xhr || xhr.status === 401 || xhr.status === 403 || (trigger && trigger.indexOf('every') !== -1)) return;
+  const plain = (xhr.getResponseHeader('Content-Type') || '').indexOf('text/plain') === 0;
+  const el = showPageNotice((plain && xhr.responseText.trim()) || 'The server refused that (' + xhr.status + ').');
+  if (el) el.dataset.session = '1';
+});
+
 function showUnansweredNotice() {
   const el = showPageNotice('The server did not answer: nothing was saved. Retry once it is back.');
   if (el) el.dataset.session = '1';
@@ -281,12 +441,16 @@ function confirmOpen() {
 }
 
 // alt is an optional {label, run} third choice beside OK and Cancel.
-function showConfirm(message, onOk, danger, okLabel, alt, focusCancel) {
+function showConfirm(message, onOk, danger, okLabel, alt, focusCancel, note) {
   var dlg = document.getElementById('confirm-dialog');
   if (!dlg) { if (window.confirm(message)) onOk(); return; }
   document.getElementById('confirm-dialog-msg').textContent = message || '';
-  document.getElementById('confirm-dialog-danger').textContent = danger || '';
+  var plain = note !== undefined;
+  var line = document.getElementById('confirm-dialog-danger');
+  line.textContent = danger || note || '';
+  line.classList.toggle('confirm-dialog-note', plain);
   var okBtn = document.getElementById('confirm-dialog-ok');
+  okBtn.classList.toggle('btn-danger', !plain);
   var cancelBtn = document.getElementById('confirm-dialog-cancel');
   var altBtn = document.getElementById('confirm-dialog-alt');
   okBtn.textContent = okLabel || 'OK';
@@ -324,7 +488,7 @@ document.body.addEventListener('htmx:confirm', function(e) {
     }};
   }
   var focusCancel = !!(elt && elt.hasAttribute && elt.hasAttribute('data-confirm-danger'));
-  showConfirm(e.detail.question, function() { e.detail.issueRequest(true); }, ds.confirmDanger, ds.confirmOk, alt, focusCancel);
+  showConfirm(e.detail.question, function() { e.detail.issueRequest(true); }, ds.confirmDanger, ds.confirmOk, alt, focusCancel, ds.confirmNote);
 });
 
 // htmx:confirm only fires for htmx requests, so hx-confirm on a plain form is
@@ -336,7 +500,7 @@ document.body.addEventListener('submit', function(e) {
   if (htmxVerbs.some(function(v) { return form.hasAttribute(v); })) return;
   e.preventDefault();
   var ds = form.dataset;
-  showConfirm(form.getAttribute('hx-confirm'), function() { form.submit(); }, ds.confirmDanger, ds.confirmOk, null, form.hasAttribute('data-confirm-danger'));
+  showConfirm(form.getAttribute('hx-confirm'), function() { form.submit(); }, ds.confirmDanger, ds.confirmOk, null, form.hasAttribute('data-confirm-danger'), ds.confirmNote);
 });
 
 function closeDialogFromSaveEvent(e) {
@@ -483,7 +647,9 @@ function showActiveNav() {
   const nav = document.getElementById('nav');
   const active = nav && nav.querySelector('a.active');
   if (!active) return;
-  const over = active.getBoundingClientRect().right - nav.getBoundingClientRect().right;
+  const notice = nav.querySelector('.pair-notice:not([hidden])');
+  const edge = notice && getComputedStyle(notice).position === 'sticky' ? notice.getBoundingClientRect().left : nav.getBoundingClientRect().right;
+  const over = active.getBoundingClientRect().right - edge;
   if (over > 0) nav.scrollLeft += over + 24;
 }
 showActiveNav();
@@ -498,6 +664,7 @@ document.body.addEventListener('htmx:oobAfterSwap', function(e) {
     syncPairTitle();
     fitPairNotice();
   }
+  if (e.detail && e.detail.target && e.detail.target.classList.contains('pair-notice')) showActiveNav();
 });
 
 // History restore swaps with neither target nor xhr.
@@ -629,10 +796,12 @@ document.addEventListener('keydown', function(e) {
   row.parentNode.dispatchEvent(new CustomEvent('reorder', {bubbles: true, detail: {row: row, keyboard: true}}));
 });
 
-// The folder fields: a text box the panel's tree, the suggestions and
-// [+ new folder] all write into. The tree's levels load on first open.
+// A change, not an input: what reads the field hears the pick, and the
+// field's own suggestions, which listen for input, stay shut.
 function folderPick(picker, path) {
-  picker.querySelector('.folder-picker-input input').value = path;
+  var input = picker.querySelector('.folder-picker-input input');
+  input.value = path;
+  input.dispatchEvent(new Event('change', {bubbles: true}));
   picker.querySelector('.suggest-dropdown').innerHTML = '';
   picker.querySelectorAll('.folder-node-row.active').forEach(function(r) { r.classList.remove('active'); });
   var row = picker.querySelector('.folder-node-row[data-folder-pick="' + CSS.escape(path) + '"]');
@@ -641,9 +810,10 @@ function folderPick(picker, path) {
 
 function folderNewDone(picker) {
   var form = picker.querySelector('.folder-new-form');
+  if (form.hidden) return;
   var name = form.querySelector('.folder-new-name').value.trim().replace(/^\/+|\/+$/g, '');
-  if (name) folderPick(picker, form.dataset.under + name);
   folderNewClose(picker);
+  if (name) folderPick(picker, form.dataset.under + name);
 }
 
 // Back to its own row, also ahead of a reload: the tree's swap would take
@@ -652,24 +822,33 @@ function folderNewClose(picker) {
   var form = picker.querySelector('.folder-new-form');
   form.hidden = true;
   picker.querySelector('.folder-new-row').appendChild(form);
+  picker.querySelector('[data-folder-new]').hidden = false;
+}
+
+// Every opening reloads, so a folder made or removed since shows.
+function folderPanel(picker, open) {
+  var panel = picker.querySelector('.folder-picker-panel');
+  if (!panel || panel.hidden === !open) return;
+  if (!open) folderNewDone(picker);
+  panel.hidden = !open;
+  if (!open) return;
+  picker.querySelector('.suggest-dropdown').innerHTML = '';
+  picker.querySelector('.folder-tree[id]').dispatchEvent(new CustomEvent('folder-open'));
 }
 
 document.addEventListener('click', function(e) {
   var picker = e.target.closest('.folder-picker');
   document.querySelectorAll('.folder-picker .suggest-dropdown').forEach(function(d) {
-    if (!picker || !picker.contains(d)) d.innerHTML = '';
+    if (!picker || !picker.contains(d) || !e.target.closest('.folder-picker-input')) d.innerHTML = '';
+  });
+  document.querySelectorAll('.folder-picker-panel:not([hidden])').forEach(function(p) {
+    var own = p.closest('.folder-picker');
+    if (own !== picker) folderPanel(own, false);
   });
   if (!picker) return;
   var t = e.target;
-  if (t.closest('[data-folder-browse]')) {
-    var panel = picker.querySelector('.folder-picker-panel');
-    panel.hidden = !panel.hidden;
-    t.closest('[data-folder-browse]').textContent = panel.hidden ? '[browse]' : '[close]';
-    // Every opening reloads, so a folder made or removed since shows.
-    if (!panel.hidden) {
-      folderNewClose(picker);
-      picker.querySelector('.folder-tree[id]').dispatchEvent(new CustomEvent('folder-open'));
-    }
+  if (t.matches('.folder-picker-input input')) {
+    folderPanel(picker, true);
   } else if (t.closest('[data-folder-toggle]')) {
     var btn = t.closest('[data-folder-toggle]');
     // The branch's own list comes first, ahead of any deeper one.
@@ -683,27 +862,61 @@ document.addEventListener('click', function(e) {
   } else if (t.closest('[data-folder-suggest]')) {
     folderPick(picker, t.closest('[data-folder-suggest]').dataset.folderSuggest);
   } else if (t.closest('[data-folder-new]')) {
-    // Under the folder the field holds, or at the top with none.
     var form = picker.querySelector('.folder-new-form');
     var under = picker.querySelector('.folder-picker-input input').value.trim().replace(/\/+$/, '');
     var active = picker.querySelector('.folder-node-row.active:not([data-folder-pick=""])');
     form.dataset.under = under ? under + '/' : '';
-    form.querySelector('.folder-new-under').textContent = form.dataset.under;
+    form.querySelector('.folder-new-under').textContent = active ? '' : form.dataset.under;
     if (active) active.after(form);
+    t.closest('[data-folder-new]').hidden = true;
     form.hidden = false;
     form.querySelector('.folder-new-name').value = '';
     form.querySelector('.folder-new-name').focus();
-  } else if (t.closest('[data-folder-new-ok]')) {
-    folderNewDone(picker);
   } else if (t.closest('[data-folder-pick]') && !t.closest('.folder-new-form')) {
     folderPick(picker, t.closest('[data-folder-pick]').dataset.folderPick);
   }
 });
 
-// Enter in the new folder's name takes it rather than submitting the form.
+// Typing hands the place under the field to the suggestions.
+document.addEventListener('input', function(e) {
+  if (e.target.matches('.folder-picker-input input')) folderPanel(e.target.closest('.folder-picker'), false);
+});
+
+document.addEventListener('focusin', function(e) {
+  if (e.target.matches('.folder-picker-input input')) folderPanel(e.target.closest('.folder-picker'), true);
+});
+
+document.addEventListener('focusout', function(e) {
+  var picker = e.target.closest && e.target.closest('.folder-picker');
+  if (!picker) return;
+  if (e.target.matches('.folder-new-name')) folderNewDone(picker);
+  var to = e.relatedTarget;
+  // A click on a row inside a dialog moves the focus to the dialog itself.
+  if (to && !picker.contains(to) && !to.contains(picker)) folderPanel(picker, false);
+});
+
+document.body.addEventListener('htmx:beforeSwap', function(e) {
+  var slot = e.detail.target;
+  if (!slot || !slot.matches || !slot.matches('.folder-picker .suggest-dropdown')) return;
+  var panel = slot.closest('.folder-picker').querySelector('.folder-picker-panel');
+  if (document.activeElement !== slot.parentNode.querySelector('input') || (panel && !panel.hidden)) e.detail.shouldSwap = false;
+});
+
+// Enter in the new folder's name takes it rather than submitting the form;
+// Escape closes the innermost open thing, so a dialog around it stays open.
 document.addEventListener('keydown', function(e) {
-  if (e.key === 'Enter' && e.target.matches('.folder-new-name')) {
+  var picker = e.target.closest && e.target.closest('.folder-picker');
+  if (!picker) return;
+  var naming = e.target.matches('.folder-new-name');
+  if (e.key === 'Enter' && naming) {
     e.preventDefault();
-    folderNewDone(e.target.closest('.folder-picker'));
+    folderNewDone(picker);
+  } else if (e.key === 'Escape' && naming) {
+    e.preventDefault();
+    folderNewClose(picker);
+    picker.querySelector('.folder-picker-input input').focus();
+  } else if (e.key === 'Escape' && picker.querySelector('.folder-picker-panel:not([hidden])') && !e.defaultPrevented) {
+    e.preventDefault();
+    folderPanel(picker, false);
   }
 });
