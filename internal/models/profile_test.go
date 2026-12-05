@@ -82,8 +82,8 @@ func TestResolveProfile_PixaiEmbedded(t *testing.T) {
 		t.Errorf("labels = %+v, map %v", p.LabelJSON, p.CategoryMap)
 	}
 	rules := StockMappings("", "pixai-v1")
-	if len(rules) != 4 || rules[0].Category != "rating" {
-		t.Errorf("dispatch rules = %+v, want the four rating renames", rules)
+	if len(rules) < 4 || rules[0].Category != "rating" || rules[3].Category != "rating" {
+		t.Errorf("dispatch rules = %+v, want the four rating renames first", rules)
 	}
 }
 
