@@ -84,6 +84,9 @@ The images are `latest` (CPU), `latest-cuda` (NVIDIA) and `latest-openvino` (Int
 | `MONWORKER_IDLE_MINUTES` | 15 | minutes unused before the models are unloaded and the memory, VRAM included, is given back; 0 is half a minute |
 | `MONWORKER_LISTEN` | `0.0.0.0:8457` | address to listen on |
 
+## Warning
+
+> **Intended for trusted local network use.** Monworker is not designed to be exposed directly to the public internet. If you need remote access, use an appropriately secured private network.
 
 ## License
 
