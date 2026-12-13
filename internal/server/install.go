@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/monbooru/monworker/internal/models"
+	"github.com/monbooru/monworker/internal/shared/contract"
 	"github.com/monbooru/monworker/internal/shared/desktop"
 	"github.com/monbooru/monworker/internal/shared/fsx"
 	"github.com/monbooru/monworker/internal/shared/logx"
@@ -92,34 +93,34 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 	name, file := r.PathValue("name"), r.PathValue("file")
 	entry, ok := s.catalog(name)
 	if !ok {
-		writeError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name+" in the catalog")
+		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name+" in the catalog")
 		return
 	}
 	i := slices.IndexFunc(entry.Files, func(f worker.CatalogFile) bool { return f.Filename == file })
 	if i < 0 {
-		writeError(w, http.StatusNotFound, worker.CodeUnknownFile, "no file "+file+" in the catalog's "+name)
+		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownFile, "no file "+file+" in the catalog's "+name)
 		return
 	}
 	want := entry.Files[i]
 	if want.Size <= 0 || want.SHA256 == "" {
-		writeError(w, http.StatusNotFound, worker.CodeUnknownFile, "the catalog has no size and sha256 for "+name+"/"+file+": install it with its command")
+		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownFile, "the catalog has no size and sha256 for "+name+"/"+file+": install it with its command")
 		return
 	}
 	if r.ContentLength != want.Size {
-		writeError(w, http.StatusBadRequest, worker.CodeBadRequest, fmt.Sprintf("%s/%s is %d bytes, not %d", name, file, want.Size, r.ContentLength))
+		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, fmt.Sprintf("%s/%s is %d bytes, not %d", name, file, want.Size, r.ContentLength))
 		return
 	}
 	if free, err := s.free(s.cfg.Models); err == nil && free < want.Size+worker.FreeMargin {
-		writeError(w, http.StatusInsufficientStorage, worker.CodeNoSpace, fmt.Sprintf("%s/%s needs %d bytes free and 64 MiB more, the models folder has %d", name, file, want.Size, free))
+		contract.WriteError(w, http.StatusInsufficientStorage, worker.CodeNoSpace, fmt.Sprintf("%s/%s needs %d bytes free and 64 MiB more, the models folder has %d", name, file, want.Size, free))
 		return
 	}
 	if !s.use.change(name) {
-		writeError(w, http.StatusConflict, worker.CodeInUse, name+" is in use")
+		contract.WriteError(w, http.StatusConflict, worker.CodeInUse, name+" is in use")
 		return
 	}
 	defer s.use.changed(name)
 	if err := s.backend.Unload(r.Context(), name); err != nil {
-		writeError(w, http.StatusInternalServerError, "", "unload "+name+": "+err.Error())
+		contract.WriteError(w, http.StatusInternalServerError, "", "unload "+name+": "+err.Error())
 		return
 	}
 	dir := filepath.Join(s.cfg.Models, name)
@@ -143,13 +144,13 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 		_ = os.Remove(dir)
 		switch {
 		case errors.Is(err, errBadHash):
-			writeError(w, http.StatusUnprocessableEntity, worker.CodeBadHash, name+"/"+file+": "+err.Error())
+			contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeBadHash, name+"/"+file+": "+err.Error())
 		case body.err != nil:
 			logx.Infof("models: %s/%s cut short: %v", name, file, body.err)
-			writeError(w, http.StatusBadRequest, worker.CodeBadRequest, name+"/"+file+" cut short: "+body.err.Error())
+			contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, name+"/"+file+" cut short: "+body.err.Error())
 		default:
 			logx.Warnf("models: write %s: %v", path, err)
-			writeError(w, http.StatusInternalServerError, "", err.Error())
+			contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
 		}
 		return
 	}
@@ -162,21 +163,21 @@ func (s *Server) deleteModel(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	dir := filepath.Join(s.cfg.Models, name)
 	if fi, err := os.Stat(dir); models.ValidateName(name) != nil || err != nil || !fi.IsDir() {
-		writeError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
+		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
 		return
 	}
 	if !s.use.change(name) {
-		writeError(w, http.StatusConflict, worker.CodeInUse, name+" is in use")
+		contract.WriteError(w, http.StatusConflict, worker.CodeInUse, name+" is in use")
 		return
 	}
 	defer s.use.changed(name)
 	if err := s.backend.Unload(r.Context(), name); err != nil {
-		writeError(w, http.StatusInternalServerError, "", "unload "+name+": "+err.Error())
+		contract.WriteError(w, http.StatusInternalServerError, "", "unload "+name+": "+err.Error())
 		return
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		logx.Warnf("models: remove %s: %v", dir, err)
-		writeError(w, http.StatusInternalServerError, "", err.Error())
+		contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
 		return
 	}
 	logx.Infof("models: removed %s", name)

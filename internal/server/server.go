@@ -6,7 +6,6 @@ package server
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -90,25 +89,15 @@ func (s *Server) allowed(tok string) bool {
 func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.allowed(bearer(r)) {
-			writeError(w, http.StatusUnauthorized, worker.CodeUnauthorized, "a token from a pairing is required")
+			contract.WriteError(w, http.StatusUnauthorized, worker.CodeUnauthorized, "a token from a pairing is required")
 			return
 		}
 		h(w, r)
 	}
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, code, msg string) {
-	writeJSON(w, status, worker.Error{Error: msg, Code: code})
-}
-
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, contract.Health{App: contract.AppMonworker, Status: "ok", Version: s.version, API: APIVersion, MinPeerAPI: MinPeerAPI})
+	contract.WriteJSON(w, http.StatusOK, contract.Health{App: contract.AppMonworker, Status: "ok", Version: s.version, API: APIVersion, MinPeerAPI: MinPeerAPI})
 }
 
 func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
@@ -130,7 +119,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	if free, err := s.free(s.cfg.Models); err == nil {
 		info.FreeBytes = &free
 	}
-	writeJSON(w, http.StatusOK, info)
+	contract.WriteJSON(w, http.StatusOK, info)
 }
 
 func nonNil(s []string) []string {
@@ -145,19 +134,19 @@ func (s *Server) models(w http.ResponseWriter, _ *http.Request) {
 	for _, f := range models.Scan(s.cfg.Models) {
 		out = append(out, f.Describe(s.cfg.Models, s.digests.Of(f)))
 	}
-	writeJSON(w, http.StatusOK, out)
+	contract.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) labels(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if models.ValidateName(name) != nil {
-		writeError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
+		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
 		return
 	}
 	f := models.Open(s.cfg.Models, name)
 	l, err := f.Labels(s.cfg.Models)
 	if err != nil {
-		writeError(w, http.StatusNotFound, worker.CodeUnknownModel, err.Error())
+		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, err.Error())
 		return
 	}
 	w.Header().Set("ETag", l.ETag)
@@ -165,11 +154,11 @@ func (s *Server) labels(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(w, http.StatusOK, l)
+	contract.WriteJSON(w, http.StatusOK, l)
 }
 
 func (s *Server) listCatalog(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, nonNilCatalog(models.Catalog(s.cfg.Models)))
+	contract.WriteJSON(w, http.StatusOK, nonNilCatalog(models.Catalog(s.cfg.Models)))
 }
 
 func nonNilCatalog(c []worker.CatalogEntry) []worker.CatalogEntry {
@@ -182,31 +171,31 @@ func nonNilCatalog(c []worker.CatalogEntry) []worker.CatalogEntry {
 func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 	req, frames, err := worker.ReadTag(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
+		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
 		return
 	}
 	if name, ok := s.use.call(req.Models); !ok {
-		writeError(w, http.StatusConflict, worker.CodeNotReady, name+" is being installed or removed")
+		contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, name+" is being installed or removed")
 		return
 	}
 	defer s.use.done(req.Models)
 	for _, name := range req.Models {
 		if models.ValidateName(name) != nil {
-			writeError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
+			contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
 			return
 		}
 		f := models.Open(s.cfg.Models, name)
 		if f.Err != nil {
-			writeError(w, http.StatusConflict, worker.CodeNotReady, name+": "+f.Err.Error())
+			contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, name+": "+f.Err.Error())
 			return
 		}
 		size, err := f.InputSide()
 		if err != nil {
-			writeError(w, http.StatusConflict, worker.CodeNotReady, name+": "+err.Error())
+			contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, name+": "+err.Error())
 			return
 		}
 		if size != req.Frames.Size {
-			writeError(w, http.StatusBadRequest, worker.CodeBadRequest, fmt.Sprintf("model %s takes frames of %d px", name, size))
+			contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, fmt.Sprintf("model %s takes frames of %d px", name, size))
 			return
 		}
 	}
@@ -223,7 +212,7 @@ func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		logx.Warnf("tag: %v", err)
-		writeError(w, http.StatusInternalServerError, "", err.Error())
+		contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
 		return
 	}
 	out := worker.TagResponse{Results: make([]worker.ModelScores, len(req.Models))}
@@ -234,7 +223,7 @@ func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 			out.Results[m].Frames[f] = worker.FrameScores{I: nonNilI(fr.I), S: nonNilS(fr.S), Err: fr.Err}
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	contract.WriteJSON(w, http.StatusOK, out)
 }
 
 func nonNilI(v []int32) []int32 {
@@ -254,7 +243,7 @@ func nonNilS(v []float32) []float32 {
 func (s *Server) pairRemove(w http.ResponseWriter, r *http.Request) {
 	found, err := s.store.RemoveByPeerToken(bearer(r))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "", err.Error())
+		contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
 		return
 	}
 	if found {
