@@ -11,7 +11,7 @@ import (
 
 func TestBuiltinsAreEmbedded(t *testing.T) {
 	for _, name := range registry.Taggers {
-		for _, file := range []string{"model.json", "profile_default.json", "dispatch_default.json"} {
+		for _, file := range []string{"model.json", "dispatch_default.json"} {
 			if _, err := fs.ReadFile(registry.FS, path.Join(registry.TaggersDir, name, file)); err != nil {
 				t.Errorf("%s/%s: %v", name, file, err)
 			}

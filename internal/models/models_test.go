@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
@@ -55,7 +56,7 @@ func TestCatalogOffersTheEmbeddedTaggersWithWhatEachMisses(t *testing.T) {
 		byName[e.Name] = e
 	}
 	wd, ok := byName["wd-swinv2"]
-	if !ok || len(byName) != 4 {
+	if !ok || len(byName) != len(registry.Taggers) {
 		t.Fatalf("catalog = %v", entries)
 	}
 	if strings.Contains(wd.Command, "model.onnx'") || !strings.Contains(wd.Command, "'wd-swinv2/tags.csv'") {
@@ -63,6 +64,16 @@ func TestCatalogOffersTheEmbeddedTaggersWithWhatEachMisses(t *testing.T) {
 	}
 	if !strings.HasPrefix(byName["joytag"].Command, "mkdir -p 'joytag' && ") {
 		t.Errorf("joytag command = %q", byName["joytag"].Command)
+	}
+}
+
+func TestTheCatalogGivesEachFileItsSizeAndHash(t *testing.T) {
+	for _, e := range Catalog(t.TempDir()) {
+		for _, f := range e.Files {
+			if !e.Gated && (f.Size <= 0 || len(f.SHA256) != 64) {
+				t.Errorf("%s/%s: size %d, sha256 %q", e.Name, f.Filename, f.Size, f.SHA256)
+			}
+		}
 	}
 }
 
