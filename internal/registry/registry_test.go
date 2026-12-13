@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"io/fs"
+	"os"
 	"path"
 	"slices"
 	"testing"
@@ -17,15 +18,18 @@ func TestBuiltinsAreEmbedded(t *testing.T) {
 			}
 		}
 	}
-	entries, err := fs.ReadDir(registry.FS, registry.TaggersDir)
+	entries, err := os.ReadDir(registry.TaggersDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var embedded []string
+	var pulled []string
 	for _, e := range entries {
-		embedded = append(embedded, e.Name())
+		pulled = append(pulled, e.Name())
 	}
-	if want := slices.Sorted(slices.Values(registry.Taggers)); !slices.Equal(embedded, want) {
-		t.Errorf("embedded taggers %v, registry.Taggers %v", embedded, want)
+	if want := slices.Sorted(slices.Values(registry.Taggers)); !slices.Equal(pulled, want) {
+		t.Errorf("pulled taggers %v, embedded %v", pulled, want)
+	}
+	if registry.Taggers[0] != "wd-swinv2" {
+		t.Errorf("Taggers = %v, want the recommended one first", registry.Taggers)
 	}
 }
