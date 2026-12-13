@@ -6,7 +6,9 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -33,9 +35,12 @@ func crashOnTheFirstCall() {
 	if err := Greet(conn, os.Getenv(TokenEnv)); err != nil {
 		os.Exit(1)
 	}
-	var req Request
-	if err := readFrame(conn, &req); err != nil {
-		os.Exit(1)
+	calls, _ := strconv.Atoi(os.Getenv(crashChildEnv))
+	for range calls {
+		var req Request
+		if err := readFrame(conn, &req); err != nil {
+			os.Exit(1)
+		}
 	}
 	fmt.Fprintln(os.Stderr, "Invalid handle. Cannot load symbol cudnnCreate")
 	os.Exit(3)
@@ -64,6 +69,20 @@ func TestAChildThatExitsDuringARunIsNamedWithItsExitAndLastLine(t *testing.T) {
 	wantCrashNamed(t, err)
 	if c.conn != nil || c.cmd != nil {
 		t.Error("the dead child was kept")
+	}
+}
+
+func TestEveryCallInFlightIsToldOfTheExit(t *testing.T) {
+	t.Setenv(crashChildEnv, "2")
+	c := &Child{}
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() { _, errs[i] = c.Run(context.Background(), RunRequest{}) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		wantCrashNamed(t, err)
 	}
 }
 

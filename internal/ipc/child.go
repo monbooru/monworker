@@ -282,16 +282,17 @@ func (c *Child) drop(conn *Conn, err error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.conn != conn {
-		return err
+		return cmp.Or(conn.exit, err)
 	}
 	ps := c.terminate()
 	if !crashed(ps) {
 		return err
 	}
+	conn.exit = fmt.Errorf("the inference child stopped during the call (%s)", exitText(ps))
 	if said := c.said.take(); said != "" {
-		return fmt.Errorf("the inference child stopped during the call (%s), last line: %s", exitText(ps), said)
+		conn.exit = fmt.Errorf("%w, last line: %s", conn.exit, said)
 	}
-	return fmt.Errorf("the inference child stopped during the call (%s)", exitText(ps))
+	return conn.exit
 }
 
 // A busy child answers between two frames, but not while it loads a

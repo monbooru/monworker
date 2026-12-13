@@ -154,6 +154,7 @@ type Conn struct {
 	pending map[uint64]chan Response
 	err     error
 	done    chan struct{}
+	exit    error
 }
 
 func NewConn(c net.Conn) *Conn {
