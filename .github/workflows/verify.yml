@@ -38,6 +38,14 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: The registry copy is the pinned registry's
+        env:
+          PLUGINS_COMMIT: 1fba6b5581ded0231104156af36a34ef2d5df17f
+        run: |
+          git init --quiet /tmp/monbooru-plugins
+          git -C /tmp/monbooru-plugins fetch --quiet --depth 1 https://github.com/monbooru/monbooru-plugins.git "$PLUGINS_COMMIT"
+          make plugins-check MONBOORU_PLUGINS=/tmp/monbooru-plugins REGISTRY_REF=FETCH_HEAD
+
       - name: Build
         run: go build ./...
 
