@@ -34,6 +34,7 @@ type Backend interface {
 	Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, error)
 	Status() ipc.Status
 	ReleaseIdle(after time.Duration) bool
+	Unload(ctx context.Context, model string) error
 }
 
 type Server struct {
@@ -44,16 +45,22 @@ type Server struct {
 	digests *models.Digests
 	queue   *queue
 	calls   atomic.Int32
+	use     *modelUse
+	catalog func(name string) (worker.CatalogEntry, bool)
+	free    func(dir string) (int64, error)
 	mux     *http.ServeMux
 }
 
 func New(cfg config.Config, version string, backend Backend, store *config.Store, digests *models.Digests) *Server {
-	s := &Server{cfg: cfg, version: version, backend: backend, store: store, digests: digests, queue: newQueue(cfg.Parallel), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, version: version, backend: backend, store: store, digests: digests, queue: newQueue(cfg.Parallel),
+		use: newModelUse(), catalog: models.Embedded, free: freeSpace, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /health", s.health)
 	s.mux.HandleFunc("GET "+worker.PathInfo, s.auth(s.info))
 	s.mux.HandleFunc("GET "+worker.PathModels, s.auth(s.models))
 	s.mux.HandleFunc("GET "+worker.PathModels+"/{name}/labels", s.auth(s.labels))
-	s.mux.HandleFunc("GET "+worker.PathCatalog, s.auth(s.catalog))
+	s.mux.HandleFunc("PUT "+worker.PathModelFile("{name}", "{file}"), s.auth(s.putFile))
+	s.mux.HandleFunc("DELETE "+worker.PathModel("{name}"), s.auth(s.deleteModel))
+	s.mux.HandleFunc("GET "+worker.PathCatalog, s.auth(s.listCatalog))
 	s.mux.HandleFunc("POST "+worker.PathTag, s.auth(s.tag))
 	s.mux.HandleFunc("POST /api/v1/pair/remove", s.auth(s.pairRemove))
 	return s
@@ -106,19 +113,24 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	st := s.backend.Status()
-	writeJSON(w, http.StatusOK, worker.Info{
-		Name:      s.cfg.Name,
-		Version:   s.version,
-		Provider:  s.cfg.Provider,
-		Providers: []string{s.cfg.Provider},
-		Threads:   s.cfg.Threads,
-		Slots:     s.cfg.Parallel,
-		ModelsDir: absDir(s.cfg.Models),
-		Tasks:     []string{worker.TaskTag},
-		Formats:   []string{worker.FormatRGB8, worker.FormatPNG},
-		Loaded:    nonNil(st.Loaded),
-		Busy:      st.InUse || s.queue.busy(),
-	})
+	info := worker.Info{
+		Name:           s.cfg.Name,
+		Version:        s.version,
+		Provider:       s.cfg.Provider,
+		Providers:      []string{s.cfg.Provider},
+		Threads:        s.cfg.Threads,
+		Slots:          s.cfg.Parallel,
+		ModelsDir:      absDir(s.cfg.Models),
+		ModelsWritable: writable(s.cfg.Models),
+		Tasks:          []string{worker.TaskTag},
+		Formats:        []string{worker.FormatRGB8, worker.FormatPNG},
+		Loaded:         nonNil(st.Loaded),
+		Busy:           st.InUse || s.queue.busy(),
+	}
+	if free, err := s.free(s.cfg.Models); err == nil {
+		info.FreeBytes = &free
+	}
+	writeJSON(w, http.StatusOK, info)
 }
 
 func nonNil(s []string) []string {
@@ -156,7 +168,7 @@ func (s *Server) labels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, l)
 }
 
-func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) listCatalog(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, nonNilCatalog(models.Catalog(s.cfg.Models)))
 }
 
@@ -173,6 +185,11 @@ func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
 		return
 	}
+	if name, ok := s.use.call(req.Models); !ok {
+		writeError(w, http.StatusConflict, worker.CodeNotReady, name+" is being installed or removed")
+		return
+	}
+	defer s.use.done(req.Models)
 	for _, name := range req.Models {
 		if models.ValidateName(name) != nil {
 			writeError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)

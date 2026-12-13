@@ -82,6 +82,18 @@ func (d *Digests) Of(f Folder) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// Note keeps the sum of a file just written, so it is not read again.
+func (d *Digests) Note(path, sum string) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	d.mu.Lock()
+	d.sums[path] = fileSum{Size: fi.Size(), ModTime: fi.ModTime(), Sum: sum}
+	d.mu.Unlock()
+	d.save()
+}
+
 func (d *Digests) hash(dir string, files []string) {
 	defer func() {
 		d.mu.Lock()

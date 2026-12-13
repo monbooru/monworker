@@ -20,9 +20,10 @@ import (
 )
 
 type fakeBackend struct {
-	mu    sync.Mutex
-	calls []ipc.RunRequest
-	block chan struct{}
+	mu       sync.Mutex
+	calls    []ipc.RunRequest
+	block    chan struct{}
+	unloaded []string
 }
 
 func (b *fakeBackend) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, error) {
@@ -49,6 +50,12 @@ func (b *fakeBackend) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunRespo
 }
 func (b *fakeBackend) Status() ipc.Status               { return ipc.Status{Loaded: []string{"wd"}} }
 func (b *fakeBackend) ReleaseIdle(_ time.Duration) bool { return false }
+func (b *fakeBackend) Unload(_ context.Context, model string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.unloaded = append(b.unloaded, model)
+	return nil
+}
 
 func mustWrite(t *testing.T, path, body string) {
 	t.Helper()
@@ -62,6 +69,12 @@ func mustWrite(t *testing.T, path, body string) {
 
 func newWorker(t *testing.T, b Backend) (*worker.Client, *config.Store) {
 	t.Helper()
+	c, store, _ := newWorkerWith(t, b, nil)
+	return c, store
+}
+
+func newWorkerWith(t *testing.T, b Backend, set func(*Server)) (*worker.Client, *config.Store, string) {
+	t.Helper()
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "models", "wd", "model.onnx"), "weights")
 	mustWrite(t, filepath.Join(dir, "models", "wd", "tags.csv"), "id,name,category\n0,1girl,0\n1,hatsune miku,4\n")
@@ -74,9 +87,13 @@ func newWorker(t *testing.T, b Backend) (*worker.Client, *config.Store) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Name: "gpu-box", Models: filepath.Join(dir, "models"), Provider: "cpu", Threads: 4, Parallel: 2, Token: "run-secret"}
-	srv := httptest.NewServer(New(cfg, "v1.0.0", b, store, models.NewDigests("")))
+	s := New(cfg, "v1.0.0", b, store, models.NewDigests(""))
+	if set != nil {
+		set(s)
+	}
+	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
-	return &worker.Client{BaseURL: srv.URL, Token: "paired"}, store
+	return &worker.Client{BaseURL: srv.URL, Token: "paired"}, store, cfg.Models
 }
 
 func frames(n int) [][]byte {

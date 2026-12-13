@@ -60,6 +60,14 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 	return doc.CatalogEntry, true
 }
 
+// Embedded returns name's entry of the catalog the worker ships.
+func Embedded(name string) (worker.CatalogEntry, bool) {
+	if !Builtin(name) {
+		return worker.CatalogEntry{}, false
+	}
+	return loadModelDoc("", name)
+}
+
 // Catalog lists the models the worker knows how to fetch: the embedded
 // ones, then any folder carrying a model.json. Each entry's Command
 // fetches what its folder still misses.
