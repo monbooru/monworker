@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -128,6 +129,11 @@ func TestPutUnloadsTheModelThenKeepsTheWholeFile(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "wd", "model.onnx")); string(data) != newWeights {
 		t.Errorf("wd/model.onnx = %q", data)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "wd", "model.onnx")); err != nil {
+		t.Error(err)
+	} else if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644 {
+		t.Errorf("wd/model.onnx is %v", fi.Mode())
 	}
 	if got := filesIn(t, filepath.Join(dir, "wd")); !slices.Equal(got, []string{"model.onnx", "tagger.json", "tags.csv"}) {
 		t.Errorf("wd holds %v", got)

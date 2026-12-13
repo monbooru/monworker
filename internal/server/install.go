@@ -127,6 +127,8 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 	body := &cutReader{r: r.Body}
 	var sum string
 	err := fsx.WriteDurable(path, func(f *os.File) error {
+		// The temporary file is the owner's alone; a model file is not.
+		_ = f.Chmod(0o644)
 		h := sha256.New()
 		if _, err := io.Copy(io.MultiWriter(f, h), body); err != nil {
 			return err
