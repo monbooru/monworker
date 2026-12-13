@@ -14,6 +14,7 @@ type Handler interface {
 	Run(ctx context.Context, req RunRequest) (RunResponse, error)
 	Status() Status
 	ReleaseIdle(after time.Duration) bool
+	Unload(model string)
 }
 
 // Serve dials the front at addr, greets it with token and answers its
@@ -80,6 +81,11 @@ func serve(ctx context.Context, conn net.Conn, h Handler) error {
 				callsMu.Unlock()
 				stop()
 				_ = write(resp)
+			})
+		case MethodUnload:
+			wg.Go(func() {
+				h.Unload(req.Model)
+				_ = write(Response{ID: req.ID})
 			})
 		case MethodStatus:
 			st := h.Status()

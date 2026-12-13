@@ -54,7 +54,10 @@ func TestHandshakeAcceptsOnlyTheSpawnToken(t *testing.T) {
 	}
 }
 
-type fakeHandler struct{ started chan struct{} }
+type fakeHandler struct {
+	started  chan struct{}
+	unloaded chan string
+}
 
 func (h fakeHandler) Run(ctx context.Context, req RunRequest) (RunResponse, error) {
 	if req.Size == 0 {
@@ -66,6 +69,11 @@ func (h fakeHandler) Run(ctx context.Context, req RunRequest) (RunResponse, erro
 }
 func (fakeHandler) Status() Status                   { return Status{Loaded: []string{"m"}} }
 func (fakeHandler) ReleaseIdle(_ time.Duration) bool { return true }
+func (h fakeHandler) Unload(model string) {
+	if h.unloaded != nil {
+		h.unloaded <- model
+	}
+}
 
 func served(t *testing.T, h Handler) *Conn {
 	t.Helper()
@@ -181,5 +189,19 @@ func TestStatusWhileBusyKeepsTheSnapshotWhenTheChildIsSilent(t *testing.T) {
 	}
 	if d := time.Since(start); d > 3*busyStatusTimeout {
 		t.Errorf("status waited %s on a silent child", d)
+	}
+}
+
+func TestUnloadNamesTheModelToTheChild(t *testing.T) {
+	h := fakeHandler{started: make(chan struct{}), unloaded: make(chan string, 1)}
+	c := &Child{cmd: &exec.Cmd{}, conn: served(t, h)}
+	if err := c.Unload(context.Background(), "wd"); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-h.unloaded; got != "wd" {
+		t.Errorf("the child unloaded %q", got)
+	}
+	if err := (&Child{}).Unload(context.Background(), "wd"); err != nil {
+		t.Errorf("a child not running: %v", err)
 	}
 }

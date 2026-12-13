@@ -61,6 +61,7 @@ type session struct {
 	profile    models.Profile
 	size       int
 	threads    int
+	calls      int
 }
 
 type fileStamp struct {
@@ -109,12 +110,15 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 		}
 		weight = max(weight, s.threads)
 	}
+	for _, s := range run {
+		s.calls++
+	}
 	e.inUse++
 	if e.trimTimer != nil {
 		e.trimTimer.Stop()
 	}
 	e.mu.Unlock()
-	defer e.release()
+	defer e.release(run)
 
 	if err := e.budget.acquire(ctx, weight); err != nil {
 		return ipc.RunResponse{}, err
@@ -154,8 +158,12 @@ func (e *Engine) prepare(names []string) ([]*session, error) {
 				out[i] = s
 				continue
 			}
-			for e.inUse > 0 {
-				e.idle.Wait()
+			if e.inUse > 0 {
+				for e.inUse > 0 {
+					e.idle.Wait()
+				}
+				// The wait let an unload or another call change the sessions.
+				return e.prepare(names)
 			}
 			s.destroy()
 			delete(e.sessions, name)
@@ -296,9 +304,13 @@ const (
 	trimIdle     = 2 * time.Second
 )
 
-func (e *Engine) release() {
+func (e *Engine) release(run []*session) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	for _, s := range run {
+		s.calls--
+	}
+	e.idle.Broadcast()
 	e.inUse--
 	e.lastUsed = time.Now()
 	if e.sinceTrim++; e.sinceTrim >= trimInterval {
@@ -308,7 +320,6 @@ func (e *Engine) release() {
 	if e.inUse > 0 {
 		return
 	}
-	e.idle.Broadcast()
 	e.trimTimer = time.AfterFunc(trimIdle, func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -326,6 +337,25 @@ func (e *Engine) ReleaseIdle(after time.Duration) bool {
 	}
 	e.teardownLocked()
 	return true
+}
+
+// Unload destroys name's session once no call runs it.
+func (e *Engine) Unload(name string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for {
+		s := e.sessions[name]
+		if s == nil {
+			return
+		}
+		if s.calls == 0 {
+			s.destroy()
+			delete(e.sessions, name)
+			logx.Infof("infer: %s unloaded", name)
+			return
+		}
+		e.idle.Wait()
+	}
 }
 
 // Caller holds e.mu.

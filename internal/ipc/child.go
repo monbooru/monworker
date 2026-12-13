@@ -276,6 +276,24 @@ func (c *Child) ReleaseIdle(after time.Duration) bool {
 	return true
 }
 
+// Unload drops model's session once no call runs it; a child not running
+// holds none.
+func (c *Child) Unload(ctx context.Context, model string) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.conn == nil {
+		return nil
+	}
+	resp, err := c.conn.Call(ctx, Request{Method: MethodUnload, Model: model})
+	if err != nil {
+		return err
+	}
+	if resp.Err != "" {
+		return errors.New(resp.Err)
+	}
+	return nil
+}
+
 func (c *Child) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -24,6 +24,7 @@ const (
 	MethodReleaseIdle
 	MethodShutdown
 	MethodCancel
+	MethodUnload
 )
 
 // TokenEnv carries the spawn secret: the environment, not argv, since
@@ -65,6 +66,7 @@ type Request struct {
 	Method    Method
 	Run       *RunRequest
 	IdleAfter time.Duration
+	Model     string
 }
 
 type Response struct {

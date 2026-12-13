@@ -114,6 +114,43 @@ func frameOf(t *testing.T, path string, f models.Folder) ([]byte, int) {
 	return rgb8(padAndResize(img, size, models.Fill(f.Profile))), size
 }
 
+func TestUnloadDropsTheModelAndTheNextCallLoadsItAgain(t *testing.T) {
+	requireORT(t)
+	dir := modelsDir(t)
+	var f models.Folder
+	for _, c := range models.Scan(dir) {
+		if c.Err == nil {
+			f = c
+			break
+		}
+	}
+	if f.Name == "" {
+		t.Fatalf("no model in %s", dir)
+	}
+	size, err := f.InputSide()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 4})
+	defer e.ReleaseIdle(0)
+	run := func() {
+		t.Helper()
+		resp, err := e.Run(context.Background(), ipc.RunRequest{Models: []string{f.Name}, Size: size, Frames: [][]byte{make([]byte, size*size*3)}})
+		if err != nil || resp.Results[0][0].Err != "" {
+			t.Fatalf("run: %v %+v", err, resp)
+		}
+	}
+	run()
+	if got := e.Status().Loaded; len(got) != 1 || got[0] != f.Name {
+		t.Fatalf("loaded after a call: %v", got)
+	}
+	e.Unload(f.Name)
+	if got := e.Status().Loaded; len(got) != 0 {
+		t.Fatalf("loaded after the unload: %v", got)
+	}
+	run()
+}
+
 func TestConformance_MatchesTheReferenceScores(t *testing.T) {
 	requireORT(t)
 	evalDir := os.Getenv("MONWORKER_TEST_EVAL")
