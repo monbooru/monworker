@@ -23,11 +23,6 @@ const (
 	stockDispatch = "dispatch_default.json"
 )
 
-type modelDoc struct {
-	Version int `json:"version"`
-	worker.CatalogEntry
-}
-
 func Builtin(name string) bool { return slices.Contains(registry.Taggers, name) }
 
 // stockFile reads one of a tagger's stock files: the embedded copy for a
@@ -47,7 +42,7 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 	if err != nil {
 		return worker.CatalogEntry{}, false
 	}
-	var doc modelDoc
+	var doc worker.ModelFile
 	if err := json.Unmarshal(data, &doc); err != nil {
 		logx.Warnf("models: %s: parse failed: %v", source, err)
 		return worker.CatalogEntry{}, false
@@ -56,8 +51,7 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 		logx.Warnf("models: %s: schema version %d unsupported (want %d)", source, doc.Version, catalogSchemaVersion)
 		return worker.CatalogEntry{}, false
 	}
-	doc.Name = name
-	return doc.CatalogEntry, true
+	return doc.Entry(name), true
 }
 
 // Embedded returns name's entry of the catalog the worker ships.
