@@ -6,10 +6,14 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -31,7 +35,56 @@ type Child struct {
 	inFlight   atomic.Int32
 	pid        atomic.Int32
 	lastStatus atomic.Pointer[Status]
+	said       lastLine
 	Provider   string
+}
+
+type lastLine struct {
+	mu      sync.Mutex
+	partial string
+	line    string
+	frozen  bool
+}
+
+const lastLineMax = 300
+
+var crashHeads = []string{"SIG", "fatal error: ", "panic: ", "Exception 0x"}
+
+func (l *lastLine) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	lines := strings.Split(l.partial+string(p), "\n")
+	l.partial = lines[len(lines)-1]
+	if len(l.partial) > lastLineMax {
+		l.partial = l.partial[:lastLineMax]
+	}
+	for _, line := range lines[:len(lines)-1] {
+		l.keep(line)
+	}
+	return len(p), nil
+}
+
+func (l *lastLine) keep(line string) {
+	if line = strings.TrimSpace(line); line == "" || l.frozen {
+		return
+	}
+	head := slices.ContainsFunc(crashHeads, func(h string) bool { return strings.HasPrefix(line, h) })
+	if !head || l.line == "" {
+		l.line = line
+	}
+	l.frozen = head
+}
+
+func (l *lastLine) take() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.keep(l.partial)
+	line := l.line
+	l.partial, l.line, l.frozen = "", "", false
+	if len(line) > lastLineMax {
+		line = line[:lastLineMax]
+	}
+	return line
 }
 
 // Caller must hold c.mu.
@@ -54,7 +107,8 @@ func (c *Child) ensureRunning() error {
 	cmd := exec.Command(exe, append(c.Args, "--addr="+addr)...)
 	cmd.Env = append(os.Environ(), TokenEnv+"="+token)
 	cmd.Stdout = os.Stdout
-	cmd.Stderr = log.Writer()
+	cmd.Stderr = io.MultiWriter(log.Writer(), &c.said)
+	c.said.take()
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start the inference child: %w", err)
 	}
@@ -87,19 +141,19 @@ func (c *Child) ensureRunning() error {
 }
 
 // Caller must hold c.mu for writing.
-func (c *Child) terminate() {
+func (c *Child) terminate() *os.ProcessState {
 	if c.cmd == nil {
-		return
+		return nil
 	}
 	if c.cmd.Process != nil {
 		_ = c.cmd.Process.Signal(syscall.SIGTERM)
 	}
-	c.reap(true, "terminated")
+	return c.reap(true, "terminated")
 }
 
 // dropConnFirst is for an unresponsive child; a graceful shutdown keeps
 // the socket open until the child has exited.
-func (c *Child) reap(dropConnFirst bool, verb string) {
+func (c *Child) reap(dropConnFirst bool, verb string) *os.ProcessState {
 	if dropConnFirst && c.conn != nil {
 		_ = c.conn.Close()
 		c.conn = nil
@@ -111,11 +165,13 @@ func (c *Child) reap(dropConnFirst bool, verb string) {
 		}
 		close(done)
 	}()
+	killed := false
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		if c.cmd != nil && c.cmd.Process != nil {
 			_ = c.cmd.Process.Kill()
+			killed = true
 		}
 		<-done
 	}
@@ -132,13 +188,34 @@ func (c *Child) reap(dropConnFirst bool, verb string) {
 	c.cmd = nil
 	c.pid.Store(0)
 	c.lastStatus.Store(nil)
-	if ps != nil && !ps.Success() {
-		if ws, ok := ps.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGTERM {
-			logx.Warnf("infer: child %s pid=%d: %s", verb, pid, ps)
-			return
+	if crashed(ps) {
+		logx.Warnf("infer: child %s pid=%d: %s", verb, pid, exitText(ps))
+		if killed {
+			return nil
 		}
+		return ps
 	}
 	logx.Infof("infer: child %s pid=%d", verb, pid)
+	return ps
+}
+
+func crashed(ps *os.ProcessState) bool {
+	if ps == nil || ps.Success() {
+		return false
+	}
+	ws, ok := ps.Sys().(syscall.WaitStatus)
+	return !ok || !ws.Signaled() || ws.Signal() != syscall.SIGTERM
+}
+
+func exitText(ps *os.ProcessState) string {
+	if runtime.GOOS == "windows" {
+		return windowsExit(ps.ExitCode())
+	}
+	return ps.String()
+}
+
+func windowsExit(code int) string {
+	return fmt.Sprintf("exit code 0x%08X", uint32(code))
 }
 
 // Well above a teardown, short enough that a wedged child can't stall
@@ -170,8 +247,7 @@ func (c *Child) Run(ctx context.Context, req RunRequest) (RunResponse, error) {
 		if ctx.Err() != nil {
 			return RunResponse{}, ctx.Err()
 		}
-		c.drop(conn)
-		return RunResponse{}, err
+		return RunResponse{}, c.drop(conn, err)
 	}
 	if resp.Err != "" {
 		return RunResponse{}, errors.New(resp.Err)
@@ -201,13 +277,21 @@ func (c *Child) acquire() (*Conn, error) {
 }
 
 // drop takes down a child whose connection failed, unless another call
-// already replaced it.
-func (c *Child) drop(conn *Conn) {
+// already replaced it, and names the exit of one that stopped by itself.
+func (c *Child) drop(conn *Conn, err error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conn == conn {
-		c.terminate()
+	if c.conn != conn {
+		return err
 	}
+	ps := c.terminate()
+	if !crashed(ps) {
+		return err
+	}
+	if said := c.said.take(); said != "" {
+		return fmt.Errorf("the inference child stopped during the call (%s), last line: %s", exitText(ps), said)
+	}
+	return fmt.Errorf("the inference child stopped during the call (%s)", exitText(ps))
 }
 
 // A busy child answers between two frames, but not while it loads a
@@ -280,13 +364,18 @@ func (c *Child) ReleaseIdle(after time.Duration) bool {
 // holds none.
 func (c *Child) Unload(ctx context.Context, model string) error {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.conn == nil {
+	conn := c.conn
+	if conn == nil {
+		c.mu.RUnlock()
 		return nil
 	}
-	resp, err := c.conn.Call(ctx, Request{Method: MethodUnload, Model: model})
+	resp, err := conn.Call(ctx, Request{Method: MethodUnload, Model: model})
+	c.mu.RUnlock()
 	if err != nil {
-		return err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return c.drop(conn, err)
 	}
 	if resp.Err != "" {
 		return errors.New(resp.Err)

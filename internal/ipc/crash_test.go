@@ -1,0 +1,106 @@
+package ipc
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+const crashChildEnv = "MONWORKER_IPC_TEST_CRASH"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(crashChildEnv) != "" {
+		crashOnTheFirstCall()
+	}
+	os.Exit(m.Run())
+}
+
+func crashOnTheFirstCall() {
+	addr := ""
+	for _, a := range os.Args[1:] {
+		if v, ok := strings.CutPrefix(a, "--addr="); ok {
+			addr = v
+		}
+	}
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		os.Exit(1)
+	}
+	if err := Greet(conn, os.Getenv(TokenEnv)); err != nil {
+		os.Exit(1)
+	}
+	var req Request
+	if err := readFrame(conn, &req); err != nil {
+		os.Exit(1)
+	}
+	fmt.Fprintln(os.Stderr, "Invalid handle. Cannot load symbol cudnnCreate")
+	os.Exit(3)
+}
+
+func wantCrashNamed(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("want an error once the child has exited")
+	}
+	exit := "exit status 3"
+	if runtime.GOOS == "windows" {
+		exit = "exit code 0x00000003"
+	}
+	for _, want := range []string{"the inference child stopped during the call", exit, "last line: Invalid handle. Cannot load symbol cudnnCreate"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+}
+
+func TestAChildThatExitsDuringARunIsNamedWithItsExitAndLastLine(t *testing.T) {
+	t.Setenv(crashChildEnv, "1")
+	c := &Child{}
+	_, err := c.Run(context.Background(), RunRequest{})
+	wantCrashNamed(t, err)
+	if c.conn != nil || c.cmd != nil {
+		t.Error("the dead child was kept")
+	}
+}
+
+func TestAChildThatExitsDuringAnUnloadIsNamedAndDropped(t *testing.T) {
+	t.Setenv(crashChildEnv, "1")
+	c := &Child{}
+	if _, err := c.acquire(); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.RUnlock()
+	wantCrashNamed(t, c.Unload(context.Background(), "wd"))
+	if c.conn != nil || c.cmd != nil {
+		t.Error("the dead child was kept")
+	}
+}
+func TestLastLineStopsAtTheGoCrashReport(t *testing.T) {
+	for _, tc := range []struct{ name, out, want string }{
+		{"a native line then a traceback", "loading\nInvalid handle\nSIGABRT: abort\nPC=0x1\ngs 0x0\n", "Invalid handle"},
+		{"a panic alone", "panic: boom\n\ngoroutine 1 [running]:\n", "panic: boom"},
+		{"split writes", "first\nsec|ond\n", "second"},
+		{"nothing", "", ""},
+	} {
+		var l lastLine
+		for _, chunk := range strings.Split(tc.out, "|") {
+			_, _ = l.Write([]byte(chunk))
+		}
+		if got := l.take(); got != tc.want {
+			t.Errorf("%s: last line %q, want %q", tc.name, got, tc.want)
+		}
+		if got := l.take(); got != "" {
+			t.Errorf("%s: a taken line came back: %q", tc.name, got)
+		}
+	}
+}
+
+func TestWindowsExitIsTheStatusInHex(t *testing.T) {
+	if got := windowsExit(3221226505); got != "exit code 0xC0000409" {
+		t.Errorf("windowsExit: %q", got)
+	}
+}
