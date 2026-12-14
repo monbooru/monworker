@@ -167,8 +167,6 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 
 const maxBundle = 4 << 20
 
-const codeStaleManifest = "stale_manifest"
-
 func (s *Server) putRegistry(w http.ResponseWriter, r *http.Request) {
 	var b manifest.Bundle
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBundle)).Decode(&b); err != nil {
@@ -179,7 +177,7 @@ func (s *Server) putRegistry(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, manifest.ErrOlder):
 		contract.WriteError(w, http.StatusConflict, worker.CodeOlderManifest, err.Error())
 	case errors.Is(err, manifest.ErrStale):
-		contract.WriteError(w, http.StatusConflict, codeStaleManifest, "the registry's signed list is more than 7 days old")
+		contract.WriteError(w, http.StatusConflict, worker.CodeStaleManifest, "the registry's signed list is more than 7 days old")
 	case errors.Is(err, manifest.ErrWithdrawn):
 		contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeWithdrawn, err.Error())
 	case errors.Is(err, registry.ErrNotTagger):
