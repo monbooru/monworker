@@ -190,7 +190,11 @@ func (s *Server) putRegistry(w http.ResponseWriter, r *http.Request) {
 		logx.Warnf("registry: %v", err)
 		contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
 	default:
-		logx.Infof("registry: took the signed manifest with %s", strings.Join(slices.Sorted(maps.Keys(b.Files)), ", "))
+		if len(b.Files) == 0 {
+			logx.Infof("registry: took the signed manifest")
+		} else {
+			logx.Infof("registry: took the signed manifest with %s", strings.Join(slices.Sorted(maps.Keys(b.Files)), ", "))
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
