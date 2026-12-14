@@ -19,9 +19,11 @@ import (
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
 	"github.com/monbooru/monworker/internal/pair"
+	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/server"
 	"github.com/monbooru/monworker/internal/shared/fsx"
 	"github.com/monbooru/monworker/internal/shared/logx"
+	"github.com/monbooru/monworker/internal/shared/manifest"
 )
 
 var version = "dev"
@@ -61,8 +63,10 @@ func run(cfg config.Config) error {
 	if err := os.MkdirAll(cfg.Models, 0o755); err != nil {
 		logx.Warnf("models: %v", err)
 	}
+	registryFile := filepath.Join(filepath.Dir(cfg.File), "monworker-registry.json")
+	registry.Kept = registry.NewReceived(registryFile, manifest.Key())
 	child := &ipc.Child{Provider: cfg.Provider, Args: []string{"child",
-		"--models", cfg.Models, "--cache", cfg.Cache, "--provider", cfg.Provider,
+		"--models", cfg.Models, "--cache", cfg.Cache, "--registry", registryFile, "--provider", cfg.Provider,
 		"--threads", strconv.Itoa(cfg.Threads), "--slots", strconv.Itoa(cfg.Parallel)}}
 	defer child.Close()
 	digests := models.NewDigests(filepath.Join(cfg.Cache, "digests.json"))

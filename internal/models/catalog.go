@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/url"
 	"os"
 	"path"
@@ -26,11 +27,19 @@ const (
 func Builtin(name string) bool { return slices.Contains(registry.Taggers, name) }
 
 // stockFile reads one of a tagger's stock files: the embedded copy for a
-// tagger the catalog ships, whatever its folder holds, else the folder's.
+// tagger the catalog ships, whatever its folder holds, then the copy
+// received with the registry's manifest, else the folder's.
 func stockFile(modelsDir, name, file string) ([]byte, string, error) {
 	if Builtin(name) {
 		data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, file))
 		return data, "embedded " + name, err
+	}
+	if registry.Kept.Has(name) {
+		data, ok := registry.Kept.File(name, file)
+		if !ok {
+			return nil, "received " + name, fs.ErrNotExist
+		}
+		return data, "received " + name, nil
 	}
 	p := filepath.Join(modelsDir, name, file)
 	data, err := os.ReadFile(p)
@@ -54,24 +63,26 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 	return doc.Entry(name), true
 }
 
-// Embedded returns name's entry of the catalog the worker ships.
-func Embedded(name string) (worker.CatalogEntry, bool) {
-	if !Builtin(name) {
+// Listed returns name's entry of the catalog the worker ships, or of one
+// received with the registry's manifest and not withdrawn since.
+func Listed(name string) (worker.CatalogEntry, bool) {
+	if !Builtin(name) && !slices.Contains(registry.Kept.Taggers(), name) {
 		return worker.CatalogEntry{}, false
 	}
 	return loadModelDoc("", name)
 }
 
 // Catalog lists the models the worker knows how to fetch: the embedded
-// ones, then any folder carrying a model.json. Each entry's Command
-// fetches what its folder still misses.
+// ones, those received with the registry's manifest, then any folder
+// carrying a model.json. Each entry's Command fetches what its folder
+// still misses.
 func Catalog(modelsDir string) []worker.CatalogEntry {
 	var out []worker.CatalogEntry
 	add := func(e worker.CatalogEntry) {
 		e.Command = missing(e, filepath.Join(modelsDir, e.Name)).hostCommand()
 		out = append(out, e)
 	}
-	for _, name := range registry.Taggers {
+	for _, name := range append(slices.Clone(registry.Taggers), registry.Kept.Taggers()...) {
 		if e, ok := loadModelDoc(modelsDir, name); ok {
 			add(e)
 		}
@@ -79,7 +90,7 @@ func Catalog(modelsDir string) []worker.CatalogEntry {
 	if dirs, err := os.ReadDir(modelsDir); err == nil {
 		for _, d := range dirs {
 			name := d.Name()
-			if Builtin(name) || ValidateName(name) != nil {
+			if Builtin(name) || registry.Kept.Has(name) || ValidateName(name) != nil {
 				continue
 			}
 			if e, ok := loadModelDoc(modelsDir, name); ok {

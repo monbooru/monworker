@@ -52,7 +52,7 @@ type Server struct {
 
 func New(cfg config.Config, version string, backend Backend, store *config.Store, digests *models.Digests) *Server {
 	s := &Server{cfg: cfg, version: version, backend: backend, store: store, digests: digests, queue: newQueue(cfg.Parallel),
-		use: newModelUse(), catalog: models.Embedded, free: freeSpace, mux: http.NewServeMux()}
+		use: newModelUse(), catalog: models.Listed, free: freeSpace, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /health", s.health)
 	s.mux.HandleFunc("GET "+worker.PathInfo, s.auth(s.info))
 	s.mux.HandleFunc("GET "+worker.PathModels, s.auth(s.models))
@@ -60,6 +60,7 @@ func New(cfg config.Config, version string, backend Backend, store *config.Store
 	s.mux.HandleFunc("PUT "+worker.PathModelFile("{name}", "{file}"), s.auth(s.putFile))
 	s.mux.HandleFunc("DELETE "+worker.PathModel("{name}"), s.auth(s.deleteModel))
 	s.mux.HandleFunc("GET "+worker.PathCatalog, s.auth(s.listCatalog))
+	s.mux.HandleFunc("PUT "+worker.PathRegistry, s.auth(s.putRegistry))
 	s.mux.HandleFunc("POST "+worker.PathTag, s.auth(s.tag))
 	s.mux.HandleFunc("POST /api/v1/pair/remove", s.auth(s.pairRemove))
 	return s

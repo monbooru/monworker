@@ -3,20 +3,25 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/monbooru/monworker/internal/models"
+	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/contract"
 	"github.com/monbooru/monworker/internal/shared/desktop"
 	"github.com/monbooru/monworker/internal/shared/fsx"
 	"github.com/monbooru/monworker/internal/shared/logx"
+	"github.com/monbooru/monworker/internal/shared/manifest"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
@@ -157,6 +162,32 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 	s.digests.Note(path, sum)
 	logx.Infof("models: received %s/%s", name, file)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+const maxBundle = 4 << 20
+
+func (s *Server) putRegistry(w http.ResponseWriter, r *http.Request) {
+	var b manifest.Bundle
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBundle)).Decode(&b); err != nil {
+		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, "not the registry's bundle: "+err.Error())
+		return
+	}
+	switch err := registry.Kept.Accept(b); {
+	case errors.Is(err, manifest.ErrOlder):
+		contract.WriteError(w, http.StatusConflict, worker.CodeOlderManifest, err.Error())
+	case errors.Is(err, manifest.ErrWithdrawn):
+		contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeWithdrawn, err.Error())
+	case errors.Is(err, registry.ErrNotTagger):
+		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
+	case errors.Is(err, manifest.ErrSignature), errors.Is(err, manifest.ErrFormat), errors.Is(err, manifest.ErrNotListed):
+		contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeBadManifest, err.Error())
+	case err != nil:
+		logx.Warnf("registry: %v", err)
+		contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
+	default:
+		logx.Infof("registry: took the signed manifest with %s", strings.Join(slices.Sorted(maps.Keys(b.Files)), ", "))
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (s *Server) deleteModel(w http.ResponseWriter, r *http.Request) {

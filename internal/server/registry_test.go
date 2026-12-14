@@ -1,0 +1,133 @@
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/monbooru/monworker/internal/registry"
+	"github.com/monbooru/monworker/internal/shared/manifest"
+	"github.com/monbooru/monworker/internal/shared/worker"
+)
+
+const sentLabels = "id,name,category\n0,1girl,0\n1,hatsune miku,4\n"
+
+func signBundle(t *testing.T, priv ed25519.PrivateKey, at time.Time, files map[string]string, withdrawn ...string) []byte {
+	t.Helper()
+	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}}
+	b := manifest.Bundle{Files: map[string][]byte{}}
+	for p, data := range files {
+		m.Files[p], b.Files[p] = sha(data), []byte(data)
+	}
+	for _, w := range withdrawn {
+		m.Withdrawn = append(m.Withdrawn, manifest.Withdrawn{Kind: "taggers", Name: w})
+	}
+	body, _ := json.Marshal(m)
+	b.Signed = manifest.Signed{Manifest: body, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, body))}
+	out, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func sentTagger() map[string]string {
+	model := fmt.Sprintf(`{"version":1,"description":"sent","files":[`+
+		`{"url":"https://example.org/model.onnx","filename":"model.onnx","size":%d,"sha256":%q},`+
+		`{"url":"https://example.org/tags.csv","filename":"tags.csv","size":%d,"sha256":%q}]}`,
+		len(newWeights), sha(newWeights), len(sentLabels), sha(sentLabels))
+	return map[string]string{
+		"taggers/sent/model.json":           model,
+		"taggers/sent/profile_default.json": `{"version": 1, "profile": {"input_size": 8}}`,
+	}
+}
+
+func TestATaggerSentWithTheManifestInstallsAsABuiltinDoes(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	was := registry.Kept
+	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
+	t.Cleanup(func() { registry.Kept = was })
+	c, _, _ := newWorkerWith(t, &fakeBackend{}, func(s *Server) {
+		s.free = func(string) (int64, error) { return 1 << 40, nil }
+	})
+	ctx := context.Background()
+	at := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+
+	if status, code := statusOf(put(c, "sent", "model.onnx", int64(len(newWeights)), newWeights)); status != http.StatusNotFound || code != worker.CodeUnknownModel {
+		t.Fatalf("before the manifest: %d %s", status, code)
+	}
+	if err := c.PutRegistry(ctx, signBundle(t, priv, at, sentTagger())); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := c.Catalog(ctx)
+	if err != nil || !slices.ContainsFunc(cat, func(e worker.CatalogEntry) bool { return e.Name == "sent" && len(e.Files) == 2 }) {
+		t.Fatalf("catalog = %+v, %v", cat, err)
+	}
+	if err := put(c, "sent", "model.onnx", int64(len(newWeights)), newWeights); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(c, "sent", "tags.csv", int64(len(sentLabels)), sentLabels); err != nil {
+		t.Fatal(err)
+	}
+	var ms []worker.Model
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if ms, err = c.Models(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(ms, func(m worker.Model) bool { return m.Name == "sent" }); i >= 0 && ms[i].Ready {
+			break
+		}
+	}
+	i := slices.IndexFunc(ms, func(m worker.Model) bool { return m.Name == "sent" })
+	if i < 0 || !ms[i].Ready || ms[i].Input.Size != 8 || ms[i].Labels != 2 {
+		t.Fatalf("models = %+v: want sent ready at the size its received profile gives", ms)
+	}
+	if _, err := c.Tag(ctx, worker.TagRequest{Models: []string{"sent"}, Priority: worker.PriorityInteractive, Frames: worker.FrameSpec{Size: 8}}, frames(1)); err != nil {
+		t.Errorf("tag with the sent tagger: %v", err)
+	}
+}
+
+func TestTheRegistryRouteRefusesWhatDoesNotCheck(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	was := registry.Kept
+	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
+	t.Cleanup(func() { registry.Kept = was })
+	c, _ := newWorker(t, &fakeBackend{})
+	ctx := context.Background()
+	at := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	if err := c.PutRegistry(ctx, signBundle(t, priv, at, sentTagger())); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		body   []byte
+		status int
+		code   string
+	}{
+		{"not a bundle", []byte("{"), http.StatusBadRequest, worker.CodeBadRequest},
+		{"another key", signBundle(t, other, at, sentTagger()), http.StatusUnprocessableEntity, worker.CodeBadManifest},
+		{"an older manifest", signBundle(t, priv, at.Add(-time.Hour), sentTagger()), http.StatusConflict, worker.CodeOlderManifest},
+		{"a withdrawn tagger", signBundle(t, priv, at, sentTagger(), "sent"), http.StatusUnprocessableEntity, worker.CodeWithdrawn},
+		{"a plugin", signBundle(t, priv, at, map[string]string{"plugins/x.json": "{}"}), http.StatusBadRequest, worker.CodeBadRequest},
+	} {
+		if status, code := statusOf(c.PutRegistry(ctx, tc.body)); status != tc.status || code != tc.code {
+			t.Errorf("%s: %d %s, want %d %s", tc.name, status, code, tc.status, tc.code)
+		}
+	}
+	tampered := manifest.Bundle{}
+	_ = json.Unmarshal(signBundle(t, priv, at, sentTagger()), &tampered)
+	tampered.Files["taggers/sent/profile_default.json"] = []byte(`{"version": 1, "profile": {"input_size": 9}}`)
+	body, _ := json.Marshal(tampered)
+	if status, code := statusOf(c.PutRegistry(ctx, body)); status != http.StatusUnprocessableEntity || code != worker.CodeBadManifest {
+		t.Errorf("a tampered file: %d %s", status, code)
+	}
+}
