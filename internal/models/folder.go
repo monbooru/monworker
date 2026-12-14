@@ -8,12 +8,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/monbooru/monworker/internal/registry"
+	"github.com/monbooru/monworker/internal/shared/logx"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
@@ -53,6 +55,43 @@ func Scan(dir string) []Folder {
 		out = append(out, Open(dir, name))
 	}
 	return out
+}
+
+// receiveTempRe is the name fsx.WriteDurable gives a file while it is
+// written: a dot, the file's name, a dot and os.CreateTemp's digits.
+var receiveTempRe = regexp.MustCompile(`^\.[^.].*\.[0-9]{1,10}$`)
+
+// Sweep runs SweepFolder in every model folder of modelsDir.
+func Sweep(modelsDir string) {
+	entries, err := os.ReadDir(modelsDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() && ValidateName(e.Name()) == nil {
+			SweepFolder(filepath.Join(modelsDir, e.Name()))
+		}
+	}
+}
+
+// SweepFolder removes the temporary files of the receives a stopped
+// worker left in dir.
+func SweepFolder(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !receiveTempRe.MatchString(e.Name()) {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if err := os.Remove(p); err != nil {
+			logx.Warnf("models: %v", err)
+			continue
+		}
+		logx.Infof("models: removed %s, left by a cut receive", p)
+	}
 }
 
 func Open(dir, name string) Folder {

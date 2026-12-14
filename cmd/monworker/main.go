@@ -63,6 +63,7 @@ func run(cfg config.Config) error {
 	if err := os.MkdirAll(cfg.Models, 0o755); err != nil {
 		logx.Warnf("models: %v", err)
 	}
+	models.Sweep(cfg.Models)
 	registryFile := filepath.Join(filepath.Dir(cfg.File), "monworker-registry.json")
 	registry.Kept = registry.NewReceived(registryFile, manifest.Key())
 	child := &ipc.Child{Provider: cfg.Provider, Args: []string{"child",

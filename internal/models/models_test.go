@@ -198,3 +198,25 @@ func TestDigestFollowsTheBytesAndSurvivesARestart(t *testing.T) {
 		t.Error("new weights kept the old digest")
 	}
 }
+
+func TestSweepRemovesOnlyTheTemporaryFilesOfAReceive(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{"a/.model.onnx.2141747267", "a/.model.onnx.bak", "a/.hidden", "a/model.onnx", "b/.tags.csv.12", "not-a-model!/.model.onnx.3", ".model.onnx.4"} {
+		mustMkdirAll(t, filepath.Dir(filepath.Join(dir, p)), 0o755)
+		mustWriteFile(t, filepath.Join(dir, p), []byte("x"), 0o644)
+	}
+	mustMkdirAll(t, filepath.Join(dir, "b", ".cache.5"), 0o755)
+	Sweep(dir)
+	var left []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && p != dir {
+			rel, _ := filepath.Rel(dir, p)
+			left = append(left, filepath.ToSlash(rel))
+		}
+		return err
+	})
+	want := []string{".model.onnx.4", "a", "a/.hidden", "a/.model.onnx.bak", "a/model.onnx", "b", "b/.cache.5", "not-a-model!", "not-a-model!/.model.onnx.3"}
+	if strings.Join(left, " ") != strings.Join(want, " ") {
+		t.Errorf("left %v, want %v", left, want)
+	}
+}

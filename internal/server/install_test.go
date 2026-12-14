@@ -173,6 +173,25 @@ func TestACutLeavesNoFileInPlace(t *testing.T) {
 	waitFor(t, "the part to be removed", func() bool { return filesIn(t, filepath.Join(dir, "fresh")) == nil })
 }
 
+func TestAReceiveRemovesTheTemporaryFilesAStoppedWorkerLeft(t *testing.T) {
+	c, dir := installer(t, &fakeBackend{}, 1<<40)
+	fresh := filepath.Join(dir, "fresh")
+	if err := os.Mkdir(fresh, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{".model.onnx.2141747267", ".tags.csv.7", ".notes", ".model.onnx.bak"} {
+		if err := os.WriteFile(filepath.Join(fresh, n), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := put(c, "fresh", "model.onnx", int64(len(newWeights)), newWeights); err != nil {
+		t.Fatal(err)
+	}
+	if got := filesIn(t, fresh); !slices.Equal(got, []string{".model.onnx.bak", ".notes", "model.onnx"}) {
+		t.Errorf("fresh holds %v", got)
+	}
+}
+
 func TestPutAndDeleteWaitForTheTagCallOnTheModel(t *testing.T) {
 	b := &fakeBackend{block: make(chan struct{})}
 	c, dir := installer(t, b, 1<<40)

@@ -129,6 +129,7 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := filepath.Join(s.cfg.Models, name)
+	models.SweepFolder(dir)
 	path := filepath.Join(dir, file)
 	body := &cutReader{r: r.Body}
 	var sum string
