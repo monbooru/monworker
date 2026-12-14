@@ -232,13 +232,13 @@ func (f Folder) Labels(modelsDir string) (worker.Labels, error) {
 }
 
 func stockStamp(modelsDir, name, file string) string {
-	if Builtin(name) {
-		return "embedded"
-	}
 	if registry.Kept.Has(name) {
 		data, _ := registry.Kept.File(name, file)
 		sum := sha256.Sum256(data)
 		return "received " + hex.EncodeToString(sum[:])
+	}
+	if Builtin(name) {
+		return "embedded"
 	}
 	fi, err := os.Stat(filepath.Join(modelsDir, name, file))
 	if err != nil {

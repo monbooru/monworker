@@ -186,6 +186,23 @@ func TestANewerManifestKeepsAReceivedTaggersFilesUntilANewerBundle(t *testing.T)
 	}
 }
 
+func TestABundleUpdatesAnEmbeddedTagger(t *testing.T) {
+	s := newSigner(t)
+	file := filepath.Join(t.TempDir(), "r.json")
+	r := registry.NewReceived(file, s.pub)
+	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/wd-swinv2/model.json": `{"v":2}`, "taggers/wd-swinv2/dispatch_default.json": `{"v":2}`})); err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
+		if data, ok := got.File("wd-swinv2", "dispatch_default.json"); !ok || string(data) != `{"v":2}` {
+			t.Errorf("wd-swinv2's dispatch_default.json = %q, %v", data, ok)
+		}
+		if len(got.Taggers()) != 0 {
+			t.Errorf("taggers = %v: an embedded one is listed by the release", got.Taggers())
+		}
+	}
+}
+
 func TestAKeptFileItsManifestDoesNotListIsNotRead(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")

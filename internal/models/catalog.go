@@ -26,20 +26,20 @@ const (
 
 func Builtin(name string) bool { return slices.Contains(registry.Taggers, name) }
 
-// stockFile reads one of a tagger's stock files: the embedded copy for a
-// tagger the catalog ships, whatever its folder holds, then the copy
-// received with the registry's manifest, else the folder's.
+// stockFile reads one of a tagger's stock files, whatever its folder
+// holds: the copy received with the registry's manifest, then the embedded
+// copy for a tagger the catalog ships, else the folder's.
 func stockFile(modelsDir, name, file string) ([]byte, string, error) {
-	if Builtin(name) {
-		data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, file))
-		return data, "embedded " + name, err
-	}
 	if registry.Kept.Has(name) {
 		data, ok := registry.Kept.File(name, file)
 		if !ok {
 			return nil, "received " + name, fs.ErrNotExist
 		}
 		return data, "received " + name, nil
+	}
+	if Builtin(name) {
+		data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, file))
+		return data, "embedded " + name, err
 	}
 	p := filepath.Join(modelsDir, name, file)
 	data, err := os.ReadFile(p)

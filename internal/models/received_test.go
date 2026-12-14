@@ -21,8 +21,7 @@ import (
 
 func receive(t *testing.T, priv ed25519.PrivateKey, at time.Time, name, from string, withdrawn ...string) {
 	t.Helper()
-	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}}
-	b := manifest.Bundle{Files: map[string][]byte{}}
+	files := map[string][]byte{}
 	src := filepath.Join("..", "registry", registry.TaggersDir, from)
 	entries, err := os.ReadDir(src)
 	if err != nil {
@@ -33,7 +32,17 @@ func receive(t *testing.T, priv ed25519.PrivateKey, at time.Time, name, from str
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := "taggers/" + name + "/" + e.Name()
+		files[e.Name()] = data
+	}
+	receiveFiles(t, priv, at, name, files, withdrawn...)
+}
+
+func receiveFiles(t *testing.T, priv ed25519.PrivateKey, at time.Time, name string, files map[string][]byte, withdrawn ...string) {
+	t.Helper()
+	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}}
+	b := manifest.Bundle{Files: map[string][]byte{}}
+	for file, data := range files {
+		p := "taggers/" + name + "/" + file
 		sum := sha256.Sum256(data)
 		m.Files[p], b.Files[p] = hex.EncodeToString(sum[:]), data
 	}
@@ -45,6 +54,25 @@ func receive(t *testing.T, priv ed25519.PrivateKey, at time.Time, name, from str
 	if err := registry.Kept.Accept(b); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func embeddedSums(t *testing.T, name string) map[string]string {
+	t.Helper()
+	src := filepath.Join("..", "registry", registry.TaggersDir, name)
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		out[e.Name()] = hex.EncodeToString(sum[:])
+	}
+	return out
 }
 
 func useReceived(t *testing.T) ed25519.PrivateKey {
@@ -93,5 +121,68 @@ func TestAReceivedTaggerIsInTheCatalogAsABuiltinIs(t *testing.T) {
 	}
 	if p := mustResolveProfile(t, dir, "eva-copy", "tags.csv"); p.InputSize != want.InputSize || p.OutputIndex != want.OutputIndex {
 		t.Errorf("a withdrawn tagger's folder lost its stock profile: %+v", p)
+	}
+}
+
+func listedIn(t *testing.T, dir, name string) worker.CatalogEntry {
+	t.Helper()
+	cat := Catalog(dir)
+	i := slices.IndexFunc(cat, func(e worker.CatalogEntry) bool { return e.Name == name })
+	if i < 0 {
+		t.Fatalf("%s is not in the catalog %+v", name, cat)
+	}
+	return cat[i]
+}
+
+func TestAnEmbeddedTaggerRunsWithTheFilesABundleBrings(t *testing.T) {
+	priv := useReceived(t)
+	dir := t.TempDir()
+	before := mustResolveProfile(t, dir, "joytag", "tags.csv")
+	receive(t, priv, time.Now().UTC().Truncate(time.Second), "joytag", "wd-swinv2")
+	want := mustResolveProfile(t, dir, "wd-swinv2", "tags.csv")
+	got := mustResolveProfile(t, dir, "joytag", "tags.csv")
+	got.Name = want.Name
+	if reflect.DeepEqual(before, got) || !reflect.DeepEqual(got, want) {
+		t.Errorf("joytag's profile after the bundle:\n got %+v\nwant %+v", got, want)
+	}
+	if !reflect.DeepEqual(StockMappings(dir, "joytag"), StockMappings(dir, "wd-swinv2")) {
+		t.Error("joytag's stock mappings are not the bundle's")
+	}
+	joytag, wd := listedIn(t, dir, "joytag"), listedIn(t, dir, "wd-swinv2")
+	if !reflect.DeepEqual(joytag.Files, wd.Files) {
+		t.Errorf("joytag's entry = %+v, want the bundle's files", joytag)
+	}
+	if n := slices.IndexFunc(Catalog(dir), func(e worker.CatalogEntry) bool { return e.Name == "joytag" }); n != slices.Index(registry.Taggers, "joytag") {
+		t.Errorf("joytag moved in the catalog, at %d", n)
+	}
+}
+
+func TestAnInstalledFolderReadsTheMappingsOfItsNewerBundle(t *testing.T) {
+	priv := useReceived(t)
+	dir := t.TempDir()
+	d := filepath.Join(dir, "wd-swinv2")
+	mustMkdirAll(t, d, 0o755)
+	mustWriteFile(t, filepath.Join(d, "model.onnx"), []byte("weights"), 0o644)
+	mustWriteFile(t, filepath.Join(d, "tags.csv"), []byte("tag_id,name,category\n1,1girl,0\n2,bkub,4\n"), 0o644)
+	before, err := Open(dir, "wd-swinv2").Labels(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	for file := range embeddedSums(t, "wd-swinv2") {
+		data, err := os.ReadFile(filepath.Join("..", "registry", registry.TaggersDir, "wd-swinv2", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[file] = data
+	}
+	files["dispatch_default.json"] = []byte(`{"version":1,"rules":[{"source":"bkub","category":"artist"}]}`)
+	receiveFiles(t, priv, time.Now().UTC().Truncate(time.Second), "wd-swinv2", files)
+	after, err := Open(dir, "wd-swinv2").Labels(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ETag == before.ETag || !reflect.DeepEqual(after.Mappings, []worker.Mapping{{Source: "bkub", Category: "artist"}}) {
+		t.Errorf("labels after the bundle: etag %s (was %s), mappings %+v", after.ETag, before.ETag, after.Mappings)
 	}
 }
