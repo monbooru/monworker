@@ -22,8 +22,16 @@ const sentLabels = "id,name,category\n0,1girl,0\n1,hatsune miku,4\n"
 
 func signBundle(t *testing.T, priv ed25519.PrivateKey, at time.Time, files map[string]string, withdrawn ...string) []byte {
 	t.Helper()
+	return signListing(t, priv, at, files, nil, withdrawn...)
+}
+
+func signListing(t *testing.T, priv ed25519.PrivateKey, at time.Time, files, listed map[string]string, withdrawn ...string) []byte {
+	t.Helper()
 	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}}
 	b := manifest.Bundle{Files: map[string][]byte{}}
+	for p, data := range listed {
+		m.Files[p] = sha(data)
+	}
 	for p, data := range files {
 		m.Files[p], b.Files[p] = sha(data), []byte(data)
 	}
@@ -159,5 +167,60 @@ func TestAManifestWithoutFilesTakesAWithdrawnTaggerOutOfTheCatalog(t *testing.T)
 	}
 	if listed() {
 		t.Error("a withdrawn tagger stays in the catalog")
+	}
+}
+
+func installSent(t *testing.T, at time.Time) (*worker.Client, ed25519.PrivateKey) {
+	t.Helper()
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	was := registry.Kept
+	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
+	t.Cleanup(func() { registry.Kept = was })
+	c, _, _ := newWorkerWith(t, &fakeBackend{}, func(s *Server) {
+		s.free = func(string) (int64, error) { return 1 << 40, nil }
+	})
+	if err := c.PutRegistry(context.Background(), signBundle(t, priv, at, sentTagger())); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(c, "sent", "model.onnx", int64(len(newWeights)), newWeights); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(c, "sent", "tags.csv", int64(len(sentLabels)), sentLabels); err != nil {
+		t.Fatal(err)
+	}
+	readyModel(t, c, "sent")
+	return c, priv
+}
+
+func readyModel(t *testing.T, c *worker.Client, name string) worker.Model {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		ms, err := c.Models(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(ms, func(m worker.Model) bool { return m.Name == name }); i >= 0 && ms[i].Ready {
+			return ms[i]
+		}
+	}
+	t.Fatalf("%s is not ready", name)
+	return worker.Model{}
+}
+
+func TestANewerManifestKeepsAReceivedTaggerRunning(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	c, priv := installSent(t, at)
+	ctx := context.Background()
+	edited := sentTagger()
+	edited["taggers/sent/profile_default.json"] = `{"version": 1, "profile": {"input_size": 16}}`
+	edited["taggers/sent/dispatch_default.json"] = `{"version": 1, "rules": []}`
+	if err := c.PutRegistry(ctx, signListing(t, priv, at.Add(time.Minute), nil, edited)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readyModel(t, c, "sent"); got.Input.Size != 8 {
+		t.Errorf("sent's input = %d, want the 8 of the files it was installed with", got.Input.Size)
+	}
+	if _, err := c.Tag(ctx, worker.TagRequest{Models: []string{"sent"}, Priority: worker.PriorityInteractive, Frames: worker.FrameSpec{Size: 8}}, frames(1)); err != nil {
+		t.Errorf("tag once the registry changed: %v", err)
 	}
 }

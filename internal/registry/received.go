@@ -32,10 +32,17 @@ type Received struct {
 	file string
 	key  ed25519.PublicKey
 	mu   sync.RWMutex
-	kept manifest.Bundle
+	kept keptFile
 	m    manifest.Manifest
 	size int64
 	mod  time.Time
+}
+
+// keptFile keeps each tagger's files with the manifest they came with,
+// which a newer one need not list.
+type keptFile struct {
+	manifest.Signed
+	Taggers map[string]manifest.Bundle `json:"taggers"`
 }
 
 // Kept is what the worker received; empty, and taking nothing, until the
@@ -67,35 +74,40 @@ func (r *Received) load() {
 		logx.Warnf("registry: %v", err)
 		return
 	}
-	var b manifest.Bundle
-	if err := json.Unmarshal(data, &b); err != nil {
+	var k keptFile
+	if err := json.Unmarshal(data, &k); err != nil {
 		logx.Warnf("registry: %s: %v", r.file, err)
 		return
 	}
-	m, err := manifest.Verify(r.key, b.Signed)
+	m, err := manifest.Verify(r.key, k.Signed)
 	if err != nil {
 		logx.Warnf("registry: %s: %v", r.file, err)
 		return
 	}
-	r.kept, r.m = manifest.Bundle{Signed: b.Signed, Files: stillListed(m, b.Files)}, m
-}
-
-func taggerOf(p string) string {
-	rest, _ := strings.CutPrefix(p, "taggers/")
-	name, _, _ := strings.Cut(rest, "/")
-	return name
-}
-
-// stillListed keeps the files m lists with their bytes, and those of a
-// tagger m withdraws, which a folder installed from it goes on reading.
-func stillListed(m manifest.Manifest, files map[string][]byte) map[string][]byte {
-	out := map[string][]byte{}
-	for p, data := range files {
-		if m.Check(p, data) == nil || m.IsWithdrawn("taggers", taggerOf(p)) {
-			out[p] = data
+	taggers := map[string]manifest.Bundle{}
+	for name, b := range k.Taggers {
+		if err := r.check(name, b); err != nil {
+			logx.Warnf("registry: %s: %s: %v", r.file, name, err)
+			continue
 		}
+		taggers[name] = b
 	}
-	return out
+	r.kept, r.m = keptFile{Signed: k.Signed, Taggers: taggers}, m
+}
+
+// check is nil when b holds name's files alone, as its manifest lists them.
+func (r *Received) check(name string, b manifest.Bundle) error {
+	if _, err := b.Verify(r.key); err != nil {
+		return err
+	}
+	byName, err := taggerFiles(b.Files)
+	if err != nil {
+		return err
+	}
+	if _, ok := byName[name]; !ok || len(byName) != 1 {
+		return ErrNotTagger
+	}
+	return nil
 }
 
 // read takes r.mu for reading once the file is read again if it moved.
@@ -128,8 +140,10 @@ func taggerFiles(files map[string][]byte) (map[string][]string, error) {
 
 // Accept takes a bundle once its signature and files check, it is at most
 // manifest.MaxAge old and not older than the newest manifest taken, and it
-// withdraws none of its taggers. A tagger the release lists keeps its
-// embedded files.
+// withdraws none of its taggers. Each tagger it carries runs with its
+// files from then on, in place of those it ran with; the others keep
+// theirs, whatever the manifest lists. A tagger the release lists keeps
+// its embedded files.
 func (r *Received) Accept(b manifest.Bundle) error {
 	m, err := b.Verify(r.key)
 	if err != nil {
@@ -153,21 +167,21 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	if err := m.NotOlder(r.m.At); err != nil {
 		return err
 	}
-	files := stillListed(m, r.kept.Files)
-	for p := range files {
-		if _, sent := byName[taggerOf(p)]; sent {
-			delete(files, p)
-		}
+	taggers := maps.Clone(r.kept.Taggers)
+	if taggers == nil {
+		taggers = map[string]manifest.Bundle{}
 	}
 	for name, paths := range byName {
 		if slices.Contains(Taggers, name) {
 			continue
 		}
+		files := map[string][]byte{}
 		for _, p := range paths {
 			files[p] = b.Files[p]
 		}
+		taggers[name] = manifest.Bundle{Signed: b.Signed, Files: files}
 	}
-	kept := manifest.Bundle{Signed: b.Signed, Files: files}
+	kept := keptFile{Signed: b.Signed, Taggers: taggers}
 	if r.file != "" {
 		data, err := json.Marshal(kept)
 		if err == nil {
@@ -187,28 +201,25 @@ func (r *Received) Accept(b manifest.Bundle) error {
 // File is one of a received tagger's registry files.
 func (r *Received) File(name, file string) ([]byte, bool) {
 	defer r.read()()
-	if _, ok := r.kept.Files[path.Join("taggers", name, "model.json")]; !ok {
-		return nil, false
-	}
-	data, ok := r.kept.Files[path.Join("taggers", name, file)]
+	data, ok := r.kept.Taggers[name].Files[path.Join("taggers", name, file)]
 	return data, ok
 }
 
 // Has reports whether name's received files are kept, withdrawn or not: a
 // folder installed from it keeps its stock files.
 func (r *Received) Has(name string) bool {
-	_, ok := r.File(name, "model.json")
+	defer r.read()()
+	_, ok := r.kept.Taggers[name]
 	return ok
 }
 
-// Taggers are the received taggers the newest manifest does not withdraw,
-// by name.
+// Taggers are the received taggers the release does not list and the
+// newest manifest does not withdraw, by name.
 func (r *Received) Taggers() []string {
 	defer r.read()()
 	var out []string
-	for p := range maps.Keys(r.kept.Files) {
-		rest, _ := strings.CutPrefix(p, "taggers/")
-		if name, ok := strings.CutSuffix(rest, "/model.json"); ok && !slices.Contains(Taggers, name) && !r.m.IsWithdrawn("taggers", name) {
+	for name := range r.kept.Taggers {
+		if !slices.Contains(Taggers, name) && !r.m.IsWithdrawn("taggers", name) {
 			out = append(out, name)
 		}
 	}

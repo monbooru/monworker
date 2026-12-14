@@ -78,7 +78,7 @@ func TestAReceivedTaggerIsKeptAcrossARestart(t *testing.T) {
 			t.Errorf("profile_default.json = %q, %v", data, ok)
 		}
 		if !slices.Equal(got.Taggers(), []string{"new"}) {
-			t.Errorf("taggers = %v, want new alone: a built-in keeps its embedded files", got.Taggers())
+			t.Errorf("taggers = %v, want new alone: the release lists a built-in", got.Taggers())
 		}
 	}
 	if err := again.Accept(s.bundle(t, day.Add(-time.Hour), files)); !errors.Is(err, manifest.ErrOlder) {
@@ -144,7 +144,7 @@ func TestANewerManifestKeepsTheOtherTaggers(t *testing.T) {
 	}
 }
 
-func TestANewerManifestDropsTheFilesItNoLongerListsWithTheirBytes(t *testing.T) {
+func TestANewerManifestKeepsAReceivedTaggersFilesUntilANewerBundle(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
 	r := registry.NewReceived(file, s.pub)
@@ -159,36 +159,57 @@ func TestANewerManifestDropsTheFilesItNoLongerListsWithTheirBytes(t *testing.T) 
 	if err := r.Accept(s.bundle(t, day, all)); err != nil {
 		t.Fatal(err)
 	}
-	listed := map[string]string{"taggers/b/model.json": `{"v":2}`, "taggers/b/profile_default.json": `{}`}
+	listed := map[string]string{"taggers/b/model.json": `{"v":2}`, "taggers/b/profile_default.json": `{"v":2}`}
 	maps.Copy(listed, a)
 	if err := r.Accept(s.bundleListing(t, day.Add(time.Hour), map[string]string{"taggers/c/model.json": `{}`}, listed, "pulled")); err != nil {
 		t.Fatal(err)
 	}
 	for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
-		if !slices.Equal(got.Taggers(), []string{"a", "c"}) {
-			t.Errorf("taggers = %v, want a and c", got.Taggers())
+		if !slices.Equal(got.Taggers(), []string{"a", "b", "c", "gone"}) {
+			t.Errorf("taggers = %v, want a, b, c and gone", got.Taggers())
 		}
-		if data, ok := got.File("a", "profile_default.json"); !ok || string(data) != `{}` {
-			t.Errorf("a's profile_default.json, still listed: %q, %v", data, ok)
+		if data, ok := got.File("b", "profile_default.json"); !ok || string(data) != `{}` {
+			t.Errorf("b's profile_default.json, other bytes in the registry now: %q, %v", data, ok)
 		}
-		if got.Has("b") || got.Has("gone") {
-			t.Errorf("kept b %v, gone %v: their model.json no longer checks", got.Has("b"), got.Has("gone"))
+		if !got.Has("gone") || !got.Has("pulled") {
+			t.Errorf("kept gone %v, pulled %v: a tagger's files stay until a newer bundle or a withdrawal", got.Has("gone"), got.Has("pulled"))
 		}
-		if !got.Has("pulled") {
-			t.Error("a withdrawn tagger's files went: a folder installed from it reads them")
-		}
+	}
+	if err := r.Accept(s.bundleListing(t, day.Add(2*time.Hour), map[string]string{"taggers/b/model.json": `{"v":2}`}, listed)); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := r.File("b", "model.json"); string(data) != `{"v":2}` {
+		t.Errorf("b's model.json after its newer bundle = %q", data)
+	}
+	if _, ok := r.File("b", "profile_default.json"); ok {
+		t.Error("b's newer bundle left its older profile_default.json")
 	}
 }
 
-func TestAKeptFileTheManifestDoesNotListIsNotRead(t *testing.T) {
+func TestAKeptFileItsManifestDoesNotListIsNotRead(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
-	b := s.bundle(t, day, map[string]string{"taggers/a/model.json": `{}`})
-	b.Files["taggers/b/model.json"] = []byte(`{}`)
-	data, err := json.Marshal(b)
+	r := registry.NewReceived(file, s.pub)
+	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/a/model.json": `{}`, "taggers/b/model.json": `{}`})); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var kept map[string]json.RawMessage
+	if err := json.Unmarshal(data, &kept); err != nil {
+		t.Fatal(err)
+	}
+	var taggers map[string]manifest.Bundle
+	if err := json.Unmarshal(kept["taggers"], &taggers); err != nil {
+		t.Fatal(err)
+	}
+	b := taggers["b"]
+	b.Files["taggers/b/model.json"] = []byte(`{"v":2}`)
+	taggers["b"] = b
+	kept["taggers"], _ = json.Marshal(taggers)
+	data, _ = json.Marshal(kept)
 	if err := os.WriteFile(file, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +252,8 @@ func TestAManifestMoreThanAWeekOldIsRefused(t *testing.T) {
 func TestAReceivedTaggerStaysOnceItsManifestIsAWeekOld(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
-	data, err := json.Marshal(s.bundle(t, time.Now().Add(-manifest.MaxAge-time.Hour), map[string]string{"taggers/new/model.json": `{}`}))
+	b := s.bundle(t, time.Now().Add(-manifest.MaxAge-time.Hour), map[string]string{"taggers/new/model.json": `{}`})
+	data, err := json.Marshal(map[string]any{"manifest": b.Manifest, "signature": b.Signature, "taggers": map[string]manifest.Bundle{"new": b}})
 	if err != nil {
 		t.Fatal(err)
 	}
