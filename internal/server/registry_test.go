@@ -132,3 +132,32 @@ func TestTheRegistryRouteRefusesWhatDoesNotCheck(t *testing.T) {
 		t.Errorf("a tampered file: %d %s", status, code)
 	}
 }
+
+func TestAManifestWithoutFilesTakesAWithdrawnTaggerOutOfTheCatalog(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	was := registry.Kept
+	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
+	t.Cleanup(func() { registry.Kept = was })
+	c, _ := newWorker(t, &fakeBackend{})
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(time.Second)
+	if err := c.PutRegistry(ctx, signBundle(t, priv, at, sentTagger())); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() bool {
+		cat, err := c.Catalog(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(cat, func(e worker.CatalogEntry) bool { return e.Name == "sent" })
+	}
+	if !listed() {
+		t.Fatal("the sent tagger is not in the catalog")
+	}
+	if err := c.PutRegistry(ctx, signBundle(t, priv, at.Add(time.Minute), nil, "sent")); err != nil {
+		t.Fatalf("a manifest without files: %v", err)
+	}
+	if listed() {
+		t.Error("a withdrawn tagger stays in the catalog")
+	}
+}
