@@ -60,7 +60,9 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 		logx.Warnf("models: %s: schema version %d unsupported (want %d)", source, doc.Version, catalogSchemaVersion)
 		return worker.CatalogEntry{}, false
 	}
-	return doc.Entry(name), true
+	e := doc.Entry(name)
+	e.Registry = registry.Sums(name)
+	return e, true
 }
 
 // Listed returns name's entry of the catalog the worker ships, or of one

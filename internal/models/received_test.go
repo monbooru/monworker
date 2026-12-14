@@ -134,6 +134,22 @@ func listedIn(t *testing.T, dir, name string) worker.CatalogEntry {
 	return cat[i]
 }
 
+func TestTheCatalogReportsTheRegistryFilesEachTaggerRunsWith(t *testing.T) {
+	priv := useReceived(t)
+	dir := t.TempDir()
+	receive(t, priv, time.Now().UTC().Truncate(time.Second), "eva-copy", "animetimm-eva02")
+	mustMkdirAll(t, filepath.Join(dir, "own"), 0o755)
+	mustWriteFile(t, filepath.Join(dir, "own", "model.json"), []byte(`{"version":1,"description":"own","files":[]}`), 0o644)
+	for name, from := range map[string]string{"wd-swinv2": "wd-swinv2", "wd-eva02-large-v3": "wd-eva02-large-v3", "eva-copy": "animetimm-eva02"} {
+		if got, want := listedIn(t, dir, name).Registry, embeddedSums(t, from); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s's registry = %v, want %v", name, got, want)
+		}
+	}
+	if got := listedIn(t, dir, "own").Registry; got != nil {
+		t.Errorf("a folder of the operator's reports registry files %v", got)
+	}
+}
+
 func TestAnEmbeddedTaggerRunsWithTheFilesABundleBrings(t *testing.T) {
 	priv := useReceived(t)
 	dir := t.TempDir()
@@ -149,8 +165,8 @@ func TestAnEmbeddedTaggerRunsWithTheFilesABundleBrings(t *testing.T) {
 		t.Error("joytag's stock mappings are not the bundle's")
 	}
 	joytag, wd := listedIn(t, dir, "joytag"), listedIn(t, dir, "wd-swinv2")
-	if !reflect.DeepEqual(joytag.Files, wd.Files) {
-		t.Errorf("joytag's entry = %+v, want the bundle's files", joytag)
+	if !reflect.DeepEqual(joytag.Files, wd.Files) || !reflect.DeepEqual(joytag.Registry, embeddedSums(t, "wd-swinv2")) {
+		t.Errorf("joytag's entry = %+v, want the bundle's files and hashes", joytag)
 	}
 	if n := slices.IndexFunc(Catalog(dir), func(e worker.CatalogEntry) bool { return e.Name == "joytag" }); n != slices.Index(registry.Taggers, "joytag") {
 		t.Errorf("joytag moved in the catalog, at %d", n)

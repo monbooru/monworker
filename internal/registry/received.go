@@ -209,6 +209,17 @@ func (r *Received) Has(name string) bool {
 	return ok
 }
 
+// Sums is the sha256 of each of name's received files, by file name; nil
+// when none is kept.
+func (r *Received) Sums(name string) map[string]string {
+	defer r.read()()
+	b, ok := r.kept.Taggers[name]
+	if !ok {
+		return nil
+	}
+	return sums(b.Files)
+}
+
 // Taggers are the received taggers the release does not list and the
 // newest manifest does not withdraw, by name.
 func (r *Received) Taggers() []string {

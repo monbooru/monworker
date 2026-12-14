@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -207,6 +209,27 @@ func readyModel(t *testing.T, c *worker.Client, name string) worker.Model {
 	return worker.Model{}
 }
 
+func registryOf(t *testing.T, c *worker.Client, name string) map[string]string {
+	t.Helper()
+	cat, err := c.Catalog(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cat, func(e worker.CatalogEntry) bool { return e.Name == name })
+	if i < 0 {
+		t.Fatalf("%s is not in the catalog", name)
+	}
+	return cat[i].Registry
+}
+
+func sums(files map[string]string) map[string]string {
+	out := map[string]string{}
+	for p, data := range files {
+		out[path.Base(p)] = sha(data)
+	}
+	return out
+}
+
 func TestANewerManifestKeepsAReceivedTaggerRunning(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	c, priv := installSent(t, at)
@@ -220,7 +243,63 @@ func TestANewerManifestKeepsAReceivedTaggerRunning(t *testing.T) {
 	if got := readyModel(t, c, "sent"); got.Input.Size != 8 {
 		t.Errorf("sent's input = %d, want the 8 of the files it was installed with", got.Input.Size)
 	}
+	if got, want := registryOf(t, c, "sent"), sums(sentTagger()); !reflect.DeepEqual(got, want) {
+		t.Errorf("sent's registry = %v, want the files it runs with %v", got, want)
+	}
 	if _, err := c.Tag(ctx, worker.TagRequest{Models: []string{"sent"}, Priority: worker.PriorityInteractive, Frames: worker.FrameSpec{Size: 8}}, frames(1)); err != nil {
 		t.Errorf("tag once the registry changed: %v", err)
+	}
+}
+
+func TestANewerBundleUpdatesAnInstalledTagger(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	c, priv := installSent(t, at)
+	ctx := context.Background()
+	before, _, err := c.Labels(ctx, "sent", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := sentTagger()
+	edited["taggers/sent/profile_default.json"] = `{"version": 1, "profile": {"input_size": 8, "category_map": {"4": "character"}}}`
+	edited["taggers/sent/dispatch_default.json"] = `{"version": 1, "rules": [{"source": "1girl", "category": "general", "name": "girl"}]}`
+	if err := c.PutRegistry(ctx, signBundle(t, priv, at.Add(time.Minute), edited)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := registryOf(t, c, "sent"), sums(edited); !reflect.DeepEqual(got, want) {
+		t.Errorf("sent's registry = %v, want the new files' %v", got, want)
+	}
+	readyModel(t, c, "sent")
+	after, _, err := c.Labels(ctx, "sent", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ETag == before.ETag || len(after.Mappings) != 1 || after.CategoryMap["4"] != "character" {
+		t.Errorf("labels after the update = %+v, before %+v", after, before)
+	}
+	if _, err := c.Tag(ctx, worker.TagRequest{Models: []string{"sent"}, Priority: worker.PriorityInteractive, Frames: worker.FrameSpec{Size: 8}}, frames(1)); err != nil {
+		t.Errorf("tag after the update: %v", err)
+	}
+}
+
+func TestABundleUpdatesAnEmbeddedTagger(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	was := registry.Kept
+	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
+	t.Cleanup(func() { registry.Kept = was })
+	c, _ := newWorker(t, &fakeBackend{})
+	embedded := registryOf(t, c, "wd-swinv2")
+	if len(embedded) == 0 {
+		t.Fatal("wd-swinv2 reports no registry files")
+	}
+	data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, "wd-swinv2", "model.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"taggers/wd-swinv2/model.json": string(data), "taggers/wd-swinv2/dispatch_default.json": `{"version": 1, "rules": []}`}
+	if err := c.PutRegistry(context.Background(), signBundle(t, priv, time.Now().UTC().Truncate(time.Second), files)); err != nil {
+		t.Fatal(err)
+	}
+	if got := registryOf(t, c, "wd-swinv2"); !reflect.DeepEqual(got, sums(files)) {
+		t.Errorf("wd-swinv2's registry = %v, want the bundle's %v", got, sums(files))
 	}
 }
