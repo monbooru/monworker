@@ -77,7 +77,25 @@ func (r *Received) load() {
 		logx.Warnf("registry: %s: %v", r.file, err)
 		return
 	}
-	r.kept, r.m = b, m
+	r.kept, r.m = manifest.Bundle{Signed: b.Signed, Files: stillListed(m, b.Files)}, m
+}
+
+func taggerOf(p string) string {
+	rest, _ := strings.CutPrefix(p, "taggers/")
+	name, _, _ := strings.Cut(rest, "/")
+	return name
+}
+
+// stillListed keeps the files m lists with their bytes, and those of a
+// tagger m withdraws, which a folder installed from it goes on reading.
+func stillListed(m manifest.Manifest, files map[string][]byte) map[string][]byte {
+	out := map[string][]byte{}
+	for p, data := range files {
+		if m.Check(p, data) == nil || m.IsWithdrawn("taggers", taggerOf(p)) {
+			out[p] = data
+		}
+	}
+	return out
 }
 
 // read takes r.mu for reading once the file is read again if it moved.
@@ -131,12 +149,10 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	if err := m.NotOlder(r.m.At); err != nil {
 		return err
 	}
-	files := map[string][]byte{}
-	for p, data := range r.kept.Files {
-		rest, _ := strings.CutPrefix(p, "taggers/")
-		name, _, _ := strings.Cut(rest, "/")
-		if _, sent := byName[name]; !sent {
-			files[p] = data
+	files := stillListed(m, r.kept.Files)
+	for p := range files {
+		if _, sent := byName[taggerOf(p)]; sent {
+			delete(files, p)
 		}
 	}
 	for name, paths := range byName {
@@ -174,8 +190,8 @@ func (r *Received) File(name, file string) ([]byte, bool) {
 	return data, ok
 }
 
-// Has reports whether name was received, whatever the newest manifest
-// says of it: a folder installed from it keeps its stock files.
+// Has reports whether name's received files are kept, withdrawn or not: a
+// folder installed from it keeps its stock files.
 func (r *Received) Has(name string) bool {
 	_, ok := r.File(name, "model.json")
 	return ok

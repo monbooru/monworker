@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,8 +35,17 @@ func newSigner(t *testing.T) signer {
 
 func (s signer) bundle(t *testing.T, at time.Time, files map[string]string, withdrawn ...string) manifest.Bundle {
 	t.Helper()
+	return s.bundleListing(t, at, files, nil, withdrawn...)
+}
+
+func (s signer) bundleListing(t *testing.T, at time.Time, files, others map[string]string, withdrawn ...string) manifest.Bundle {
+	t.Helper()
 	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}}
 	b := manifest.Bundle{Files: map[string][]byte{}}
+	for p, data := range others {
+		sum := sha256.Sum256([]byte(data))
+		m.Files[p] = hex.EncodeToString(sum[:])
+	}
 	for p, data := range files {
 		sum := sha256.Sum256([]byte(data))
 		m.Files[p] = hex.EncodeToString(sum[:])
@@ -106,13 +116,15 @@ func TestABundleThatDoesNotCheckIsRefused(t *testing.T) {
 func TestANewerManifestKeepsTheOtherTaggers(t *testing.T) {
 	s := newSigner(t)
 	r := registry.NewReceived(filepath.Join(t.TempDir(), "r.json"), s.pub)
-	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/a/model.json": `{}`, "taggers/a/profile_default.json": `{}`})); err != nil {
+	a := map[string]string{"taggers/a/model.json": `{}`, "taggers/a/profile_default.json": `{}`}
+	b := map[string]string{"taggers/b/model.json": `{}`}
+	if err := r.Accept(s.bundle(t, day, a)); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Accept(s.bundle(t, day.Add(time.Hour), map[string]string{"taggers/b/model.json": `{}`})); err != nil {
+	if err := r.Accept(s.bundleListing(t, day.Add(time.Hour), b, a)); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Accept(s.bundle(t, day.Add(2*time.Hour), map[string]string{"taggers/a/model.json": `{"v":2}`})); err != nil {
+	if err := r.Accept(s.bundleListing(t, day.Add(2*time.Hour), map[string]string{"taggers/a/model.json": `{"v":2}`}, b)); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(r.Taggers(), []string{"a", "b"}) {
@@ -124,11 +136,64 @@ func TestANewerManifestKeepsTheOtherTaggers(t *testing.T) {
 	if _, ok := r.File("a", "profile_default.json"); ok {
 		t.Error("a's profile_default.json outlived the bundle that no longer carries it")
 	}
-	if err := r.Accept(s.bundle(t, day.Add(3*time.Hour), nil, "b")); err != nil {
+	if err := r.Accept(s.bundleListing(t, day.Add(3*time.Hour), nil, map[string]string{"taggers/a/model.json": `{"v":2}`}, "b")); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(r.Taggers(), []string{"a"}) || !r.Has("b") {
 		t.Errorf("after b is withdrawn: taggers %v, b's files kept %v", r.Taggers(), r.Has("b"))
+	}
+}
+
+func TestANewerManifestDropsTheFilesItNoLongerListsWithTheirBytes(t *testing.T) {
+	s := newSigner(t)
+	file := filepath.Join(t.TempDir(), "r.json")
+	r := registry.NewReceived(file, s.pub)
+	a := map[string]string{"taggers/a/model.json": `{}`, "taggers/a/profile_default.json": `{}`}
+	b := map[string]string{"taggers/b/model.json": `{}`, "taggers/b/profile_default.json": `{}`}
+	gone := map[string]string{"taggers/gone/model.json": `{}`}
+	pulled := map[string]string{"taggers/pulled/model.json": `{}`}
+	all := map[string]string{}
+	for _, files := range []map[string]string{a, b, gone, pulled} {
+		maps.Copy(all, files)
+	}
+	if err := r.Accept(s.bundle(t, day, all)); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]string{"taggers/b/model.json": `{"v":2}`, "taggers/b/profile_default.json": `{}`}
+	maps.Copy(listed, a)
+	if err := r.Accept(s.bundleListing(t, day.Add(time.Hour), map[string]string{"taggers/c/model.json": `{}`}, listed, "pulled")); err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
+		if !slices.Equal(got.Taggers(), []string{"a", "c"}) {
+			t.Errorf("taggers = %v, want a and c", got.Taggers())
+		}
+		if data, ok := got.File("a", "profile_default.json"); !ok || string(data) != `{}` {
+			t.Errorf("a's profile_default.json, still listed: %q, %v", data, ok)
+		}
+		if got.Has("b") || got.Has("gone") {
+			t.Errorf("kept b %v, gone %v: their model.json no longer checks", got.Has("b"), got.Has("gone"))
+		}
+		if !got.Has("pulled") {
+			t.Error("a withdrawn tagger's files went: a folder installed from it reads them")
+		}
+	}
+}
+
+func TestAKeptFileTheManifestDoesNotListIsNotRead(t *testing.T) {
+	s := newSigner(t)
+	file := filepath.Join(t.TempDir(), "r.json")
+	b := s.bundle(t, day, map[string]string{"taggers/a/model.json": `{}`})
+	b.Files["taggers/b/model.json"] = []byte(`{}`)
+	data, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := registry.NewReceived(file, s.pub).Taggers(); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("taggers = %v, want a alone", got)
 	}
 }
 
