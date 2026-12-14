@@ -62,7 +62,7 @@ func (s signer) bundleListing(t *testing.T, at time.Time, files, others map[stri
 	return b
 }
 
-var day = time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+var day = time.Now().UTC().Truncate(time.Second)
 
 func TestAReceivedTaggerIsKeptAcrossARestart(t *testing.T) {
 	s := newSigner(t)
@@ -213,5 +213,32 @@ func TestAReaderSeesWhatAnotherProcessTook(t *testing.T) {
 	}
 	if !child.Has("new") {
 		t.Error("a file that does not read dropped what was kept")
+	}
+}
+
+func TestAManifestMoreThanAWeekOldIsRefused(t *testing.T) {
+	s := newSigner(t)
+	r := registry.NewReceived(filepath.Join(t.TempDir(), "r.json"), s.pub)
+	old := time.Now().Add(-manifest.MaxAge - time.Hour)
+	if err := r.Accept(s.bundle(t, old, map[string]string{"taggers/new/model.json": `{}`})); !errors.Is(err, manifest.ErrStale) {
+		t.Errorf("a manifest past a week: %v", err)
+	}
+	if len(r.Taggers()) != 0 {
+		t.Errorf("a stale bundle left %v", r.Taggers())
+	}
+}
+
+func TestAReceivedTaggerStaysOnceItsManifestIsAWeekOld(t *testing.T) {
+	s := newSigner(t)
+	file := filepath.Join(t.TempDir(), "r.json")
+	data, err := json.Marshal(s.bundle(t, time.Now().Add(-manifest.MaxAge-time.Hour), map[string]string{"taggers/new/model.json": `{}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := registry.NewReceived(file, s.pub).Taggers(); !slices.Equal(got, []string{"new"}) {
+		t.Errorf("taggers = %v, want new kept: it was checked when it came", got)
 	}
 }

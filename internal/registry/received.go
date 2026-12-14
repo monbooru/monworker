@@ -126,12 +126,16 @@ func taggerFiles(files map[string][]byte) (map[string][]string, error) {
 	return out, nil
 }
 
-// Accept takes a bundle once its signature and files check, it is not
-// older than the newest manifest taken, and it withdraws none of its
-// taggers. A tagger the release lists keeps its embedded files.
+// Accept takes a bundle once its signature and files check, it is at most
+// manifest.MaxAge old and not older than the newest manifest taken, and it
+// withdraws none of its taggers. A tagger the release lists keeps its
+// embedded files.
 func (r *Received) Accept(b manifest.Bundle) error {
 	m, err := b.Verify(r.key)
 	if err != nil {
+		return err
+	}
+	if err := m.Fresh(time.Now()); err != nil {
 		return err
 	}
 	byName, err := taggerFiles(b.Files)

@@ -59,7 +59,7 @@ func TestATaggerSentWithTheManifestInstallsAsABuiltinDoes(t *testing.T) {
 		s.free = func(string) (int64, error) { return 1 << 40, nil }
 	})
 	ctx := context.Background()
-	at := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	at := time.Now().UTC().Truncate(time.Second)
 
 	if status, code := statusOf(put(c, "sent", "model.onnx", int64(len(newWeights)), newWeights)); status != http.StatusNotFound || code != worker.CodeUnknownModel {
 		t.Fatalf("before the manifest: %d %s", status, code)
@@ -103,7 +103,7 @@ func TestTheRegistryRouteRefusesWhatDoesNotCheck(t *testing.T) {
 	t.Cleanup(func() { registry.Kept = was })
 	c, _ := newWorker(t, &fakeBackend{})
 	ctx := context.Background()
-	at := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	at := time.Now().UTC().Truncate(time.Second)
 	if err := c.PutRegistry(ctx, signBundle(t, priv, at, sentTagger())); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +118,7 @@ func TestTheRegistryRouteRefusesWhatDoesNotCheck(t *testing.T) {
 		{"an older manifest", signBundle(t, priv, at.Add(-time.Hour), sentTagger()), http.StatusConflict, worker.CodeOlderManifest},
 		{"a withdrawn tagger", signBundle(t, priv, at, sentTagger(), "sent"), http.StatusUnprocessableEntity, worker.CodeWithdrawn},
 		{"a plugin", signBundle(t, priv, at, map[string]string{"plugins/x.json": "{}"}), http.StatusBadRequest, worker.CodeBadRequest},
+		{"a stale manifest", signBundle(t, priv, at.Add(-manifest.MaxAge-time.Hour), sentTagger()), http.StatusConflict, "stale_manifest"},
 	} {
 		if status, code := statusOf(c.PutRegistry(ctx, tc.body)); status != tc.status || code != tc.code {
 			t.Errorf("%s: %d %s, want %d %s", tc.name, status, code, tc.status, tc.code)

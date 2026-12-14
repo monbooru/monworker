@@ -65,7 +65,7 @@ func TestAReceivedTaggerIsInTheCatalogAsABuiltinIs(t *testing.T) {
 	if _, ok := Listed("eva-copy"); ok {
 		t.Fatal("a tagger not received is listed")
 	}
-	at := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	at := time.Now().UTC().Truncate(time.Second)
 	receive(t, priv, at, "eva-copy", "animetimm-eva02")
 
 	builtin, _ := Listed("animetimm-eva02")
