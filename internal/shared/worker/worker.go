@@ -196,9 +196,13 @@ type CatalogEntry struct {
 	// The operator runs it in the models directory; empty when nothing is missing.
 	Command string `json:"command,omitempty"`
 	// Registry is the sha256 of each registry file the worker runs the
-	// model with, by file name, NAME.json for a plugin's; empty for a folder
-	// of the operator's.
+	// model with, by file name: a tagger's, or the NAME.json of each plugin
+	// received that declares the upscaler; empty for a folder of the
+	// operator's.
 	Registry map[string]string `json:"registry,omitempty"`
+	// Differs names the files of Files that a received model's folder holds
+	// with another sha256, or lacks beside the ones it holds.
+	Differs []string `json:"differs,omitempty"`
 }
 
 // A file without Size and SHA256 cannot be sent to the worker.
