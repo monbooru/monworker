@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"encoding/json"
 	"io/fs"
 	"net/url"
@@ -24,11 +25,9 @@ const (
 	stockDispatch = "dispatch_default.json"
 )
 
-func Builtin(name string) bool { return slices.Contains(registry.Taggers, name) }
-
-// stockFile reads one of a tagger's stock files, whatever its folder
+// stockFile reads one of a model's stock files, whatever its folder
 // holds: the copy received with the registry's manifest, then the embedded
-// copy for a tagger the catalog ships, else the folder's.
+// copy for a model the catalog ships, else the folder's.
 func stockFile(modelsDir, name, file string) ([]byte, string, error) {
 	if registry.Kept.Has(name) {
 		data, ok := registry.Kept.File(name, file)
@@ -37,8 +36,8 @@ func stockFile(modelsDir, name, file string) ([]byte, string, error) {
 		}
 		return data, "received " + name, nil
 	}
-	if Builtin(name) {
-		data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, file))
+	if registry.Embeds(name) {
+		data, err := registry.File(name, file)
 		return data, "embedded " + name, err
 	}
 	p := filepath.Join(modelsDir, name, file)
@@ -65,10 +64,20 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 	return e, true
 }
 
+// KindOf is the kind and the scale name's model.json gives; a folder without
+// one is a tagger.
+func KindOf(modelsDir, name string) (kind string, scale int) {
+	var doc worker.ModelFile
+	if data, _, err := stockFile(modelsDir, name, modelManifest); err == nil {
+		_ = json.Unmarshal(data, &doc)
+	}
+	return cmp.Or(doc.Kind, worker.KindTagger), doc.Scale
+}
+
 // Listed returns name's entry of the catalog the worker ships, or of one
 // received with the registry's manifest and not withdrawn since.
 func Listed(name string) (worker.CatalogEntry, bool) {
-	if !Builtin(name) && !slices.Contains(registry.Kept.Taggers(), name) {
+	if !registry.Embeds(name) && !slices.Contains(registry.Kept.Taggers(), name) && !slices.Contains(registry.Kept.Upscalers(), name) {
 		return worker.CatalogEntry{}, false
 	}
 	return loadModelDoc("", name)
@@ -84,7 +93,7 @@ func Catalog(modelsDir string) []worker.CatalogEntry {
 		e.Command = missing(e, filepath.Join(modelsDir, e.Name)).hostCommand()
 		out = append(out, e)
 	}
-	for _, name := range append(slices.Clone(registry.Taggers), registry.Kept.Taggers()...) {
+	for _, name := range slices.Concat(registry.Taggers, registry.Kept.Taggers(), registry.Upscalers, registry.Kept.Upscalers()) {
 		if e, ok := loadModelDoc(modelsDir, name); ok {
 			add(e)
 		}
@@ -92,7 +101,7 @@ func Catalog(modelsDir string) []worker.CatalogEntry {
 	if dirs, err := os.ReadDir(modelsDir); err == nil {
 		for _, d := range dirs {
 			name := d.Name()
-			if Builtin(name) || registry.Kept.Has(name) || ValidateName(name) != nil {
+			if registry.Embeds(name) || registry.Kept.Has(name) || ValidateName(name) != nil {
 				continue
 			}
 			if e, ok := loadModelDoc(modelsDir, name); ok {

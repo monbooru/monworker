@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,9 +26,12 @@ const (
 	DefaultTextTagsFile = "tags.txt"
 )
 
+// LabelFile is empty for an upscaler, Scale 0 for a tagger.
 type Folder struct {
 	Name      string
 	Dir       string
+	Kind      string
+	Scale     int
 	ModelFile string
 	LabelFile string
 	Profile   Profile
@@ -100,7 +104,13 @@ func Open(dir, name string) Folder {
 		f.Err = err
 		return f
 	}
+	f.Kind, f.Scale = KindOf(dir, name)
 	f.ModelFile, f.LabelFile = resolveFiles(f.Dir)
+	if f.Kind != worker.KindTagger {
+		f.LabelFile = ""
+		f.Profile, f.Err = f.openUpscaler(dir)
+		return f
+	}
 	switch {
 	case !regularFile(f.ModelPath()):
 		f.Err = fmt.Errorf("missing %s", f.ModelFile)
@@ -114,6 +124,18 @@ func Open(dir, name string) Folder {
 		f.Profile = p
 	}
 	return f
+}
+
+func (f Folder) openUpscaler(modelsDir string) (Profile, error) {
+	switch {
+	case f.Kind != worker.KindUpscaler:
+		return Profile{}, fmt.Errorf("a model of kind %q, which this worker does not run", f.Kind)
+	case f.Scale != 2 && f.Scale != 4:
+		return Profile{}, fmt.Errorf("scale %d in %s: an upscaler's is 2 or 4", f.Scale, modelManifest)
+	case !regularFile(f.ModelPath()):
+		return Profile{}, fmt.Errorf("missing %s", f.ModelFile)
+	}
+	return resolveUpscaler(modelsDir, f.Name)
 }
 
 // resolveFiles takes the default names, else a lone file of each kind,
@@ -167,12 +189,33 @@ func listFiles(dir string) (onnx, labels []string) {
 	return onnx, labels
 }
 
-// InputSide is the frame side the folder's model takes: the profile's, or
-// the ONNX file's when the profile leaves it at 0.
+// InputSide is the frame side the folder's model takes: for a tagger the
+// profile's, or the ONNX file's when the profile leaves it at 0; for an
+// upscaler the ONNX file's, or the profile's when any side fits.
 func (f Folder) InputSide() (int, error) {
-	if f.Profile.InputSize > 0 {
-		return f.Profile.InputSize, nil
+	if f.Kind != worker.KindUpscaler {
+		if f.Profile.InputSize > 0 {
+			return f.Profile.InputSize, nil
+		}
+		return f.modelSide()
 	}
+	dims, err := InputDims(f.ModelPath())
+	if err != nil {
+		return 0, fmt.Errorf("inspect %s: %w", f.ModelFile, err)
+	}
+	return UpscaleSide(dims, f.Profile)
+}
+
+// UpscaleSide is the side of an upscaler's tiles, TilePad included.
+func UpscaleSide(dims []int64, p Profile) (int, error) {
+	side := cmp.Or(InputSize(dims, p.Layout), p.InputSize)
+	if side <= 2*TilePad {
+		return 0, fmt.Errorf("an input of %d px: an upscaler's tile is more than %d", side, 2*TilePad)
+	}
+	return side, nil
+}
+
+func (f Folder) modelSide() (int, error) {
 	fi, err := os.Stat(f.ModelPath())
 	if err != nil {
 		return 0, err
@@ -206,6 +249,9 @@ func (f Folder) Labels(modelsDir string) (worker.Labels, error) {
 	if f.Err != nil {
 		return worker.Labels{}, f.Err
 	}
+	if f.Kind != worker.KindTagger {
+		return worker.Labels{}, fmt.Errorf("%s has no labels: its kind is %s", f.Name, f.Kind)
+	}
 	fi, err := os.Stat(f.LabelPath())
 	if err != nil {
 		return worker.Labels{}, fmt.Errorf("read %s: %w", f.LabelFile, err)
@@ -237,7 +283,7 @@ func stockStamp(modelsDir, name, file string) string {
 		sum := sha256.Sum256(data)
 		return "received " + hex.EncodeToString(sum[:])
 	}
-	if Builtin(name) {
+	if registry.Embeds(name) {
 		return "embedded"
 	}
 	fi, err := os.Stat(filepath.Join(modelsDir, name, file))
@@ -268,7 +314,7 @@ func etagOf(l worker.Labels) string {
 }
 
 func (f Folder) Describe(modelsDir, digest string) worker.Model {
-	m := worker.Model{Name: f.Name, Kind: worker.KindTagger, ModelFile: f.ModelFile, LabelFile: f.LabelFile}
+	m := worker.Model{Name: f.Name, Kind: cmp.Or(f.Kind, worker.KindTagger), Scale: f.Scale, ModelFile: f.ModelFile, LabelFile: f.LabelFile}
 	if f.Err != nil {
 		m.Reason = f.Err.Error()
 		return m
@@ -278,14 +324,18 @@ func (f Folder) Describe(modelsDir, digest string) worker.Model {
 		m.Reason = err.Error()
 		return m
 	}
-	labels, err := f.Labels(modelsDir)
-	if err != nil {
-		m.Reason = err.Error()
-		return m
+	input := worker.Input{Size: size}
+	if f.Kind == worker.KindTagger {
+		labels, err := f.Labels(modelsDir)
+		if err != nil {
+			m.Reason = err.Error()
+			return m
+		}
+		input.Fill = Fill(f.Profile)
+		m.Labels = len(labels.Labels)
+		m.LabelsETag = labels.ETag
 	}
-	m.Input = worker.Input{Size: size, Fill: Fill(f.Profile)}
-	m.Labels = len(labels.Labels)
-	m.LabelsETag = labels.ETag
+	m.Input = input
 	m.Profile, _ = json.Marshal(f.Profile)
 	m.Sidecar = SidecarProfileFields(modelsDir, f.Name)
 	m.Digest = digest
@@ -295,6 +345,15 @@ func (f Folder) Describe(modelsDir, digest string) worker.Model {
 	}
 	m.Ready = true
 	return m
+}
+
+// Files are the files whose bytes the digest names: the weights, then the
+// label file.
+func (f Folder) Files() []string {
+	if f.LabelFile == "" {
+		return f.Weights()
+	}
+	return append(f.Weights(), f.LabelPath())
 }
 
 // Weights are the files whose bytes make the model: the ONNX file and the

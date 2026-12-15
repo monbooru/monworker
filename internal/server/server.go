@@ -101,8 +101,9 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	contract.WriteJSON(w, http.StatusOK, contract.Health{App: contract.AppMonworker, Status: "ok", Version: s.version, API: APIVersion, MinPeerAPI: MinPeerAPI})
 }
 
-func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	st := s.backend.Status()
+	asked := worker.AskedKinds(r)
 	info := worker.Info{
 		Name:           s.cfg.Name,
 		Version:        s.version,
@@ -114,8 +115,13 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 		ModelsWritable: writable(s.cfg.Models),
 		Tasks:          []string{worker.TaskTag},
 		Formats:        []string{worker.FormatRGB8, worker.FormatPNG},
-		Loaded:         nonNil(st.Loaded),
+		Loaded:         []string{},
 		Busy:           st.InUse || s.queue.busy(),
+	}
+	for _, name := range st.Loaded {
+		if kind, _ := models.KindOf(s.cfg.Models, name); asked(kind) {
+			info.Loaded = append(info.Loaded, name)
+		}
 	}
 	if free, err := s.free(s.cfg.Models); err == nil {
 		info.FreeBytes = &free
@@ -123,16 +129,13 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	contract.WriteJSON(w, http.StatusOK, info)
 }
 
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
-}
-
-func (s *Server) models(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	out := []worker.Model{}
+	asked := worker.AskedKinds(r)
 	for _, f := range models.Scan(s.cfg.Models) {
+		if !asked(f.Kind) {
+			continue
+		}
 		out = append(out, f.Describe(s.cfg.Models, s.digests.Of(f)))
 	}
 	contract.WriteJSON(w, http.StatusOK, out)
@@ -158,15 +161,15 @@ func (s *Server) labels(w http.ResponseWriter, r *http.Request) {
 	contract.WriteJSON(w, http.StatusOK, l)
 }
 
-func (s *Server) listCatalog(w http.ResponseWriter, _ *http.Request) {
-	contract.WriteJSON(w, http.StatusOK, nonNilCatalog(models.Catalog(s.cfg.Models)))
-}
-
-func nonNilCatalog(c []worker.CatalogEntry) []worker.CatalogEntry {
-	if c == nil {
-		return []worker.CatalogEntry{}
+func (s *Server) listCatalog(w http.ResponseWriter, r *http.Request) {
+	out := []worker.CatalogEntry{}
+	asked := worker.AskedKinds(r)
+	for _, e := range models.Catalog(s.cfg.Models) {
+		if asked(e.Kind) {
+			out = append(out, e)
+		}
 	}
-	return c
+	contract.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
@@ -186,6 +189,10 @@ func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f := models.Open(s.cfg.Models, name)
+		if f.Kind != worker.KindTagger {
+			contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, name+" is no tagger: its kind is "+f.Kind)
+			return
+		}
 		if f.Err != nil {
 			contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, name+": "+f.Err.Error())
 			return

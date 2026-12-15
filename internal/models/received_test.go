@@ -39,15 +39,24 @@ func receive(t *testing.T, priv ed25519.PrivateKey, at time.Time, name, from str
 
 func receiveFiles(t *testing.T, priv ed25519.PrivateKey, at time.Time, name string, files map[string][]byte, withdrawn ...string) {
 	t.Helper()
-	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}}
-	b := manifest.Bundle{Files: map[string][]byte{}}
+	byPath := map[string][]byte{}
 	for file, data := range files {
-		p := "taggers/" + name + "/" + file
+		byPath["taggers/"+name+"/"+file] = data
+	}
+	var gone []manifest.Withdrawn
+	for _, w := range withdrawn {
+		gone = append(gone, manifest.Withdrawn{Kind: "taggers", Name: w})
+	}
+	receivePaths(t, priv, at, byPath, gone...)
+}
+
+func receivePaths(t *testing.T, priv ed25519.PrivateKey, at time.Time, files map[string][]byte, withdrawn ...manifest.Withdrawn) {
+	t.Helper()
+	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}, Withdrawn: withdrawn}
+	b := manifest.Bundle{Files: map[string][]byte{}}
+	for p, data := range files {
 		sum := sha256.Sum256(data)
 		m.Files[p], b.Files[p] = hex.EncodeToString(sum[:]), data
-	}
-	for _, w := range withdrawn {
-		m.Withdrawn = append(m.Withdrawn, manifest.Withdrawn{Kind: "taggers", Name: w})
 	}
 	body, _ := json.Marshal(m)
 	b.Signed = manifest.Signed{Manifest: body, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, body))}

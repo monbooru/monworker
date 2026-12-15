@@ -12,8 +12,8 @@ import (
 	"github.com/monbooru/monworker/internal/shared/logx"
 )
 
-// Digests names a model by its bytes: the weights, the label file and the
-// resolved profile. A file is hashed again only when its size or
+// Digests names a model by its bytes: the weights, the label file if it has
+// one and the resolved profile. A file is hashed again only when its size or
 // modification time moves, and the sums are kept in a file, so a
 // multi-GB model is read once.
 type Digests struct {
@@ -49,7 +49,7 @@ func (d *Digests) Of(f Folder) string {
 	if f.Err != nil {
 		return ""
 	}
-	files := append(f.Weights(), f.LabelPath())
+	files := f.Files()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var stale []string

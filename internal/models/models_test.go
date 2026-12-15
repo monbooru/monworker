@@ -56,7 +56,7 @@ func TestCatalogOffersTheEmbeddedTaggersWithWhatEachMisses(t *testing.T) {
 		byName[e.Name] = e
 	}
 	wd, ok := byName["wd-swinv2"]
-	if !ok || len(byName) != len(registry.Taggers) {
+	if !ok || len(byName) != len(registry.Taggers)+len(registry.Upscalers) {
 		t.Fatalf("catalog = %v", entries)
 	}
 	if strings.Contains(wd.Command, "model.onnx'") || !strings.Contains(wd.Command, "'wd-swinv2/tags.csv'") {
