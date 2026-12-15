@@ -13,6 +13,7 @@ import (
 	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/fsx"
 	"github.com/monbooru/monworker/internal/shared/logx"
+	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 // Digests names a model by its bytes: the weights, the label file if it has
@@ -118,6 +119,30 @@ func (d *Digests) Replaced(modelsDir, name string) []string {
 	for _, file := range past {
 		if !used[strings.ToLower(file)] && regularFile(filepath.Join(dir, file)) {
 			out = append(out, filepath.Join(dir, file))
+		}
+	}
+	return out
+}
+
+// Differs are the files of a received model's entry that its folder holds
+// with another sha256 or lacks; none while it holds none of them, and none
+// of those still to be read.
+func (d *Digests) Differs(modelsDir string, e worker.CatalogEntry) []string {
+	dir := filepath.Join(modelsDir, e.Name)
+	if onnx, labels := listFiles(dir); !registry.Kept.Has(e.Name) || len(onnx)+len(labels) == 0 {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []string
+	for _, f := range e.Files {
+		held := filepath.Join(dir, heldAs(dir, f))
+		fi, err := os.Stat(held)
+		if f.SHA256 == "" || f.Size <= 0 || err != nil {
+			continue
+		}
+		if sum := d.known(held, fi); fi.IsDir() || fi.Size() != f.Size || sum != "" && sum != f.SHA256 {
+			out = append(out, f.Filename)
 		}
 	}
 	return out

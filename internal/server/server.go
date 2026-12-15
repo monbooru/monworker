@@ -175,6 +175,7 @@ func (s *Server) listCatalog(w http.ResponseWriter, r *http.Request) {
 	asked := worker.AskedKinds(r)
 	for _, e := range models.Catalog(s.cfg.Models) {
 		if asked(e.Kind) {
+			e.Differs = s.digests.Differs(s.cfg.Models, e)
 			out = append(out, e)
 		}
 	}

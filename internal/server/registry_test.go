@@ -390,3 +390,61 @@ func TestAnOlderFileGoesOnceItsEntryNeedsNoOther(t *testing.T) {
 		t.Errorf("the folder holds %v", got)
 	}
 }
+
+func TestTheCatalogSaysWhichFilesOfAReceivedModelDiffer(t *testing.T) {
+	c, priv, dir := serveReceived(t)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	v1, v2 := string(onnxtest.Upscaler(4, 88)), string(onnxtest.Upscaler(4, 96))
+	pass := func(files ...string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		if err := c.PutRegistry(context.Background(), signBundle(t, priv, at, map[string]string{"plugins/viewer.json": declared(files...)})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	differs := func(when string, want ...string) {
+		t.Helper()
+		cat, err := c.Catalog(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(cat, func(e worker.CatalogEntry) bool { return e.Name == "sent-x4" })
+		if i < 0 {
+			t.Fatalf("%s: sent-x4 is not in the catalog", when)
+		}
+		if !slices.Equal(cat[i].Differs, want) {
+			t.Errorf("%s: %v differ, want %v", when, cat[i].Differs, want)
+		}
+	}
+	sendFile := func(name, body string) {
+		t.Helper()
+		if err := put(c, "sent-x4", name, int64(len(body)), body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass("model.onnx", v1)
+	differs("before it is sent")
+	sendFile("model.onnx", v1)
+	differs("once sent")
+	pass("model.onnx", v2, "model.onnx.data", "weights")
+	differs("the new entry over the old file", "model.onnx", "model.onnx.data")
+	sendFile("model.onnx", v2)
+	differs("one of the two sent", "model.onnx.data")
+	sendFile("model.onnx.data", "weights")
+	differs("both sent")
+	pass("renamed.onnx", v2)
+	differs("another name", "renamed.onnx")
+
+	mustWrite(t, filepath.Join(dir, "own", "model.onnx"), "x")
+	mustWrite(t, filepath.Join(dir, "own", "model.json"), fmt.Sprintf(`{"version":1,"kind":"upscaler","scale":4,"files":[{"filename":"model.onnx","size":3,"sha256":%q}]}`, sha("abc")))
+	mustWrite(t, filepath.Join(dir, "joytag", "model.onnx"), "x")
+	cat, err := c.Catalog(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range cat {
+		if e.Name != "sent-x4" && e.Differs != nil {
+			t.Errorf("%s, which was not received, differs by %v", e.Name, e.Differs)
+		}
+	}
+}
