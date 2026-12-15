@@ -405,3 +405,22 @@ func TestAModelItsPluginNoLongerDeclaresKeepsItsFile(t *testing.T) {
 		t.Errorf("upscalers = %v", r.Upscalers())
 	}
 }
+
+func TestAFileOutsideItsFolderIsRefused(t *testing.T) {
+	s := newSigner(t)
+	r := registry.NewReceived(filepath.Join(t.TempDir(), "r.json"), s.pub)
+	for _, name := range []string{"../evil.onnx", "/evil.onnx", "a/b.onnx", `..\\evil.onnx`, `C:evil.onnx`, "..", ".", ""} {
+		list := fmt.Sprintf(`"files":[{"filename":"model.onnx"},{"filename":%q}]`, name)
+		for p, file := range map[string]string{
+			"plugins/viewer.json":    `{"models":[{"name":"up","kind":"upscaler","scale":4,` + list + `}]}`,
+			"taggers/new/model.json": `{"version":1,` + list + `}`,
+		} {
+			if err := r.Accept(s.bundle(t, day, map[string]string{p: file})); !errors.Is(err, registry.ErrNotModel) {
+				t.Errorf("%s with the file %q: %v", p, name, err)
+			}
+		}
+	}
+	if r.Has("up") || r.Has("new") {
+		t.Error("a model of a refused bundle is kept")
+	}
+}

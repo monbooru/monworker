@@ -119,8 +119,12 @@ func (r *Received) load() {
 	for name, byPlugin := range k.Upscalers {
 		maps.DeleteFunc(byPlugin, func(plugin string, b manifest.Bundle) bool {
 			_, err := b.Verify(r.key)
-			if _, ok := declared(plugin, b.Files)[name]; err == nil && !ok {
+			m, ok := declared(plugin, b.Files)[name]
+			if err == nil && !ok {
 				err = ErrNotModel
+			}
+			if err == nil {
+				err = checkFiles(m.Files)
 			}
 			if err != nil {
 				logx.Warnf("registry: %s: %s of plugin %s: %v", r.file, name, plugin, err)
@@ -153,6 +157,21 @@ func declared(plugin string, files map[string][]byte) map[string]worker.ModelFil
 		}
 	}
 	return out
+}
+
+func checkFiles(files []worker.CatalogFile) error {
+	for _, f := range files {
+		if !PlainName(f.Filename) {
+			return fmt.Errorf("the file %q is not one of a model's folder: %w", f.Filename, ErrNotModel)
+		}
+	}
+	return nil
+}
+
+// PlainName reports whether a file of that name stays in the folder it is
+// put in, on every system.
+func PlainName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\:`)
 }
 
 func pluginPath(name string) string { return pluginsDir + "/" + name + ".json" }
@@ -229,10 +248,15 @@ func group(files map[string][]byte) (grouped, error) {
 			if g.plugins[plugin] = declared(plugin, files); len(g.plugins[plugin]) == 0 {
 				return g, fmt.Errorf("%s declares no upscaler: %w", p, ErrNotModel)
 			}
+			for _, m := range g.plugins[plugin] {
+				if err := checkFiles(m.Files); err != nil {
+					return g, err
+				}
+			}
 			continue
 		}
 		name, file, _ := strings.Cut(rest, "/")
-		if dir != taggersDir || !nameRe.MatchString(name) || file == "" || path.Base(file) != file || file == "." || file == ".." {
+		if dir != taggersDir || !nameRe.MatchString(name) || !PlainName(file) {
 			return g, fmt.Errorf("%s: %w", p, ErrNotModel)
 		}
 		if g.taggers[name] == nil {
@@ -241,8 +265,14 @@ func group(files map[string][]byte) (grouped, error) {
 		g.taggers[name][p] = data
 	}
 	for name, its := range g.taggers {
-		if _, ok := its[path.Join(taggersDir, name, modelFile)]; !ok {
+		data, ok := its[path.Join(taggersDir, name, modelFile)]
+		if !ok {
 			return g, fmt.Errorf("%s has no %s: %w", name, modelFile, ErrNotModel)
+		}
+		var doc worker.ModelFile
+		_ = json.Unmarshal(data, &doc)
+		if err := checkFiles(doc.Files); err != nil {
+			return g, err
 		}
 	}
 	return g, nil

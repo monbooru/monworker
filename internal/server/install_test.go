@@ -33,7 +33,7 @@ func installer(t *testing.T, b *fakeBackend, free int64) (*worker.Client, string
 	weights := worker.CatalogFile{Filename: "model.onnx", Size: int64(len(newWeights)), SHA256: sha(newWeights)}
 	catalog := map[string]worker.CatalogEntry{
 		"wd":    {Name: "wd", Files: []worker.CatalogFile{weights, {Filename: "tags.csv"}}},
-		"fresh": {Name: "fresh", Files: []worker.CatalogFile{weights}},
+		"fresh": {Name: "fresh", Files: []worker.CatalogFile{weights, {Filename: "../evil.onnx", Size: weights.Size, SHA256: weights.SHA256}}},
 	}
 	c, _, dir := newWorkerWith(t, b, func(s *Server) {
 		s.catalog = func(name string) (worker.CatalogEntry, bool) {
@@ -87,6 +87,7 @@ func TestPutRefusesWhatTheCatalogDoesNotVouchFor(t *testing.T) {
 		{"a model out of the catalog", "nope", "model.onnx", size, newWeights, http.StatusNotFound, worker.CodeUnknownModel},
 		{"a file out of its entry", "wd", "other.onnx", size, newWeights, http.StatusNotFound, worker.CodeUnknownFile},
 		{"a file the catalog has no hash for", "wd", "tags.csv", size, newWeights, http.StatusNotFound, worker.CodeUnknownFile},
+		{"a file outside the model's folder", "fresh", "../evil.onnx", size, newWeights, http.StatusNotFound, worker.CodeUnknownFile},
 		{"a wrong length", "fresh", "model.onnx", size - 1, newWeights[1:], http.StatusBadRequest, worker.CodeBadRequest},
 		{"a wrong hash", "fresh", "model.onnx", size, strings.ToUpper(newWeights), http.StatusUnprocessableEntity, worker.CodeBadHash},
 		{"a wrong hash over a model in place", "wd", "model.onnx", size, strings.ToUpper(newWeights), http.StatusUnprocessableEntity, worker.CodeBadHash},
@@ -97,6 +98,9 @@ func TestPutRefusesWhatTheCatalogDoesNotVouchFor(t *testing.T) {
 	}
 	if got := filesIn(t, filepath.Join(dir, "fresh")); got != nil {
 		t.Errorf("a refused model left %v", got)
+	}
+	if got := filesIn(t, dir); slices.Contains(got, "evil.onnx") {
+		t.Errorf("a file left its model's folder: %v", got)
 	}
 	if got := filesIn(t, filepath.Join(dir, "wd")); !slices.Equal(got, []string{"model.onnx", "tagger.json", "tags.csv"}) {
 		t.Errorf("wd holds %v after a refused file", got)

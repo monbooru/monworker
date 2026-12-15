@@ -103,7 +103,7 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	i := slices.IndexFunc(entry.Files, func(f worker.CatalogFile) bool { return f.Filename == file })
-	if i < 0 {
+	if i < 0 || !registry.PlainName(file) {
 		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownFile, "no file "+file+" in the catalog's "+name)
 		return
 	}
