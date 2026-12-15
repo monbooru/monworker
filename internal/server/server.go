@@ -31,28 +31,30 @@ const (
 
 type Backend interface {
 	Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, error)
+	Upscale(ctx context.Context, req ipc.UpscaleRequest) (ipc.UpscaleResponse, error)
 	Status() ipc.Status
 	ReleaseIdle(after time.Duration) bool
 	Unload(ctx context.Context, model string) error
 }
 
 type Server struct {
-	cfg     config.Config
-	version string
-	backend Backend
-	store   *config.Store
-	digests *models.Digests
-	queue   *queue
-	calls   atomic.Int32
-	use     *modelUse
-	catalog func(name string) (worker.CatalogEntry, bool)
-	free    func(dir string) (int64, error)
-	mux     *http.ServeMux
+	cfg      config.Config
+	version  string
+	backend  Backend
+	store    *config.Store
+	digests  *models.Digests
+	queue    *queue
+	calls    atomic.Int32
+	use      *modelUse
+	upscales *upscales
+	catalog  func(name string) (worker.CatalogEntry, bool)
+	free     func(dir string) (int64, error)
+	mux      *http.ServeMux
 }
 
 func New(cfg config.Config, version string, backend Backend, store *config.Store, digests *models.Digests) *Server {
 	s := &Server{cfg: cfg, version: version, backend: backend, store: store, digests: digests, queue: newQueue(cfg.Parallel),
-		use: newModelUse(), catalog: models.Listed, free: freeSpace, mux: http.NewServeMux()}
+		use: newModelUse(), upscales: newUpscales(filepath.Join(cfg.Cache, ".upscale-cache")), catalog: models.Listed, free: freeSpace, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /health", s.health)
 	s.mux.HandleFunc("GET "+worker.PathInfo, s.auth(s.info))
 	s.mux.HandleFunc("GET "+worker.PathModels, s.auth(s.models))
@@ -62,6 +64,10 @@ func New(cfg config.Config, version string, backend Backend, store *config.Store
 	s.mux.HandleFunc("GET "+worker.PathCatalog, s.auth(s.listCatalog))
 	s.mux.HandleFunc("PUT "+worker.PathRegistry, s.auth(s.putRegistry))
 	s.mux.HandleFunc("POST "+worker.PathTag, s.auth(s.tag))
+	s.mux.HandleFunc("POST "+worker.PathUpscale, s.auth(s.postUpscale))
+	s.mux.HandleFunc("GET "+worker.PathUpscaleJob("{id}"), s.auth(s.getUpscale))
+	s.mux.HandleFunc("GET "+worker.PathUpscaleResult("{id}"), s.auth(s.getUpscaleResult))
+	s.mux.HandleFunc("DELETE "+worker.PathUpscaleJob("{id}"), s.auth(s.deleteUpscale))
 	s.mux.HandleFunc("POST /api/v1/pair/remove", s.auth(s.pairRemove))
 	return s
 }
@@ -117,6 +123,9 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		Formats:        []string{worker.FormatRGB8, worker.FormatPNG},
 		Loaded:         []string{},
 		Busy:           st.InUse || s.queue.busy(),
+	}
+	if asked(worker.KindUpscaler) {
+		info.Tasks = append(info.Tasks, worker.TaskUpscale)
 	}
 	for _, name := range st.Loaded {
 		if kind, _ := models.KindOf(s.cfg.Models, name); asked(kind) {

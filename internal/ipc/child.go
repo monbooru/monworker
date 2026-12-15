@@ -234,28 +234,49 @@ func (c *Child) shortCall(req Request) (Response, error) {
 	return resp, err
 }
 
+var errEmptyResponse = errors.New("the inference child returned an empty response")
+
 func (c *Child) Run(ctx context.Context, req RunRequest) (RunResponse, error) {
+	resp, err := c.infer(ctx, Request{Method: MethodRun, Run: &req})
+	if err != nil {
+		return RunResponse{}, err
+	}
+	if resp.Run == nil {
+		return RunResponse{}, errEmptyResponse
+	}
+	return *resp.Run, nil
+}
+
+func (c *Child) Upscale(ctx context.Context, req UpscaleRequest) (UpscaleResponse, error) {
+	resp, err := c.infer(ctx, Request{Method: MethodUpscale, Upscale: &req})
+	if err != nil {
+		return UpscaleResponse{}, err
+	}
+	if resp.Upscale == nil {
+		return UpscaleResponse{}, errEmptyResponse
+	}
+	return *resp.Upscale, nil
+}
+
+func (c *Child) infer(ctx context.Context, req Request) (Response, error) {
 	c.inFlight.Add(1)
 	defer c.inFlight.Add(-1)
 	conn, err := c.acquire()
 	if err != nil {
-		return RunResponse{}, err
+		return Response{}, err
 	}
-	resp, err := conn.Call(ctx, Request{Method: MethodRun, Run: &req})
+	resp, err := conn.Call(ctx, req)
 	c.mu.RUnlock()
 	if err != nil {
 		if ctx.Err() != nil {
-			return RunResponse{}, ctx.Err()
+			return Response{}, ctx.Err()
 		}
-		return RunResponse{}, c.drop(conn, err)
+		return Response{}, c.drop(conn, err)
 	}
 	if resp.Err != "" {
-		return RunResponse{}, errors.New(resp.Err)
+		return Response{}, errors.New(resp.Err)
 	}
-	if resp.Run == nil {
-		return RunResponse{}, errors.New("the inference child returned an empty response")
-	}
-	return *resp.Run, nil
+	return resp, nil
 }
 
 // acquire returns the live connection with c.mu held for reading,

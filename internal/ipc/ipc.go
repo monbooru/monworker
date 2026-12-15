@@ -25,6 +25,7 @@ const (
 	MethodShutdown
 	MethodCancel
 	MethodUnload
+	MethodUpscale
 )
 
 // TokenEnv carries the spawn secret: the environment, not argv, since
@@ -54,6 +55,19 @@ type RunResponse struct {
 	Results [][]FrameScores
 }
 
+// UpscaleRequest is one tile, a Size x Size RGB8 square.
+type UpscaleRequest struct {
+	Model string
+	Size  int
+	Tile  []byte
+}
+
+// UpscaleResponse is the whole tile, an RGB8 square of Size pixels times
+// the model's scale.
+type UpscaleResponse struct {
+	Pix []byte
+}
+
 type Status struct {
 	Loaded   []string
 	Provider string
@@ -65,6 +79,7 @@ type Request struct {
 	ID        uint64
 	Method    Method
 	Run       *RunRequest
+	Upscale   *UpscaleRequest
 	IdleAfter time.Duration
 	Model     string
 }
@@ -72,6 +87,7 @@ type Request struct {
 type Response struct {
 	ID       uint64
 	Run      *RunResponse
+	Upscale  *UpscaleResponse
 	Status   *Status
 	Released bool
 	Err      string

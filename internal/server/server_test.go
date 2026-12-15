@@ -23,6 +23,8 @@ type fakeBackend struct {
 	mu       sync.Mutex
 	calls    []ipc.RunRequest
 	block    chan struct{}
+	tiles    []ipc.UpscaleRequest
+	step     chan error
 	unloaded []string
 }
 
@@ -47,6 +49,31 @@ func (b *fakeBackend) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunRespo
 		resp.Results = append(resp.Results, frames)
 	}
 	return resp, nil
+}
+
+func (b *fakeBackend) Upscale(ctx context.Context, req ipc.UpscaleRequest) (ipc.UpscaleResponse, error) {
+	b.mu.Lock()
+	b.tiles = append(b.tiles, req)
+	step := b.step
+	b.mu.Unlock()
+	if step != nil {
+		select {
+		case err := <-step:
+			if err != nil {
+				return ipc.UpscaleResponse{}, err
+			}
+		case <-ctx.Done():
+			return ipc.UpscaleResponse{}, ctx.Err()
+		}
+	}
+	side := 4 * req.Size
+	pix := make([]byte, 3*side*side)
+	for y := range side {
+		for x := range side {
+			copy(pix[3*(y*side+x):], req.Tile[3*(y/4*req.Size+x/4):][:3])
+		}
+	}
+	return ipc.UpscaleResponse{Pix: pix}, nil
 }
 func (b *fakeBackend) Status() ipc.Status               { return ipc.Status{Loaded: []string{"wd"}} }
 func (b *fakeBackend) ReleaseIdle(_ time.Duration) bool { return false }
@@ -86,7 +113,7 @@ func newWorkerWith(t *testing.T, b Backend, set func(*Server)) (*worker.Client, 
 	if err := store.Put(config.Pairing{URL: "http://nas:8455", Token: "mb", PeerToken: "paired"}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{Name: "gpu-box", Models: filepath.Join(dir, "models"), Provider: "cpu", Threads: 4, Parallel: 2, Token: "run-secret"}
+	cfg := config.Config{Name: "gpu-box", Models: filepath.Join(dir, "models"), Cache: dir, Provider: "cpu", Threads: 4, Parallel: 2, Token: "run-secret"}
 	s := New(cfg, "v1.0.0", b, store, models.NewDigests(""))
 	if set != nil {
 		set(s)

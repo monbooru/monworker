@@ -52,6 +52,8 @@ func New(cfg Config) *Engine {
 }
 
 type session struct {
+	kind       string
+	scale      int
 	modelStamp fileStamp
 	labelStamp fileStamp
 	profileFP  string
@@ -78,10 +80,20 @@ func stampOf(path string) (fileStamp, bool) {
 }
 
 func (s *session) fresh(f models.Folder) bool {
+	if f.Kind != s.kind || f.Scale != s.scale {
+		return false
+	}
 	model, okModel := stampOf(f.ModelPath())
-	labels, okLabels := stampOf(f.LabelPath())
+	labels, okLabels := labelStampOf(f)
 	return f.Err == nil && okModel && okLabels && model == s.modelStamp && labels == s.labelStamp &&
 		f.Profile.Fingerprint() == s.profileFP
+}
+
+func labelStampOf(f models.Folder) (fileStamp, bool) {
+	if f.LabelFile == "" {
+		return fileStamp{}, true
+	}
+	return stampOf(f.LabelPath())
 }
 
 func (s *session) destroy() {
@@ -96,34 +108,11 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 	if len(req.Models) == 0 {
 		return ipc.RunResponse{}, fmt.Errorf("no model named")
 	}
-	e.mu.Lock()
-	run, err := e.prepare(req.Models)
+	run, done, err := e.hold(ctx, req.Models, worker.KindTagger, req.Size)
 	if err != nil {
-		e.mu.Unlock()
 		return ipc.RunResponse{}, err
 	}
-	weight := 1
-	for _, s := range run {
-		if s.size != req.Size {
-			e.mu.Unlock()
-			return ipc.RunResponse{}, fmt.Errorf("model takes %d px frames, not %d", s.size, req.Size)
-		}
-		weight = max(weight, s.threads)
-	}
-	for _, s := range run {
-		s.calls++
-	}
-	e.inUse++
-	if e.trimTimer != nil {
-		e.trimTimer.Stop()
-	}
-	e.mu.Unlock()
-	defer e.release(run)
-
-	if err := e.budget.acquire(ctx, weight); err != nil {
-		return ipc.RunResponse{}, err
-	}
-	defer e.budget.release(weight)
+	defer done()
 
 	resp := ipc.RunResponse{Results: make([][]ipc.FrameScores, len(run))}
 	for m, s := range run {
@@ -144,15 +133,54 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 	return resp, nil
 }
 
+// hold readies the sessions of names, all of one kind, for a call of size px
+// frames and waits for its threads; done gives them back.
+func (e *Engine) hold(ctx context.Context, names []string, kind string, size int) (run []*session, done func(), err error) {
+	e.mu.Lock()
+	run, err = e.prepare(names, kind)
+	if err != nil {
+		e.mu.Unlock()
+		return nil, nil, err
+	}
+	weight := 1
+	for _, s := range run {
+		if s.size != size {
+			e.mu.Unlock()
+			return nil, nil, fmt.Errorf("model takes %d px frames, not %d", s.size, size)
+		}
+		weight = max(weight, s.threads)
+	}
+	for _, s := range run {
+		s.calls++
+	}
+	e.inUse++
+	if e.trimTimer != nil {
+		e.trimTimer.Stop()
+	}
+	e.mu.Unlock()
+
+	if err := e.budget.acquire(ctx, weight); err != nil {
+		e.release(run)
+		return nil, nil, err
+	}
+	return run, func() {
+		e.budget.release(weight)
+		e.release(run)
+	}, nil
+}
+
 // prepare returns the sessions of names, loading what is missing and
 // reloading what changed on disk once no call uses it. Caller holds e.mu.
-func (e *Engine) prepare(names []string) ([]*session, error) {
+func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
 	out := make([]*session, len(names))
 	for i, name := range names {
 		if err := models.ValidateName(name); err != nil {
 			return nil, err
 		}
 		f := models.Open(e.cfg.ModelsDir, name)
+		if f.Kind != kind {
+			return nil, fmt.Errorf("model %q: its kind is %s, not %s", name, f.Kind, kind)
+		}
 		if s := e.sessions[name]; s != nil {
 			if s.fresh(f) {
 				out[i] = s
@@ -163,7 +191,7 @@ func (e *Engine) prepare(names []string) ([]*session, error) {
 					e.idle.Wait()
 				}
 				// The wait let an unload or another call change the sessions.
-				return e.prepare(names)
+				return e.prepare(names, kind)
 			}
 			s.destroy()
 			delete(e.sessions, name)
@@ -215,13 +243,15 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 		return nil, err
 	}
 	start := time.Now()
-	s := &session{profile: f.Profile, profileFP: f.Profile.Fingerprint()}
+	s := &session{kind: f.Kind, scale: f.Scale, profile: f.Profile, profileFP: f.Profile.Fingerprint()}
 	// Before the reads: a write landing during the load then reloads.
 	s.modelStamp, _ = stampOf(f.ModelPath())
-	s.labelStamp, _ = stampOf(f.LabelPath())
-	labels, err := models.ReadLabels(f.LabelPath(), f.Profile)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", f.LabelFile, err)
+	s.labelStamp, _ = labelStampOf(f)
+	var labels []worker.Label
+	if f.Kind == worker.KindTagger {
+		if labels, err = models.ReadLabels(f.LabelPath(), f.Profile); err != nil {
+			return nil, fmt.Errorf("read %s: %w", f.LabelFile, err)
+		}
 	}
 	inputs, outputs, err := ort.GetInputOutputInfo(f.ModelPath())
 	if err != nil {
@@ -234,13 +264,19 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 	if outIdx < 0 || outIdx >= len(outputs) {
 		return nil, fmt.Errorf("profile output_index %d out of range (have %d)", outIdx, len(outputs))
 	}
-	if err := checkLabelWidth(outputs[outIdx].Dimensions, len(labels)); err != nil {
-		return nil, err
-	}
-	s.size = f.Profile.InputSize
-	if s.size == 0 {
-		if s.size = models.InputSize(inputs[0].Dimensions, f.Profile.Layout); s.size <= 0 {
-			return nil, fmt.Errorf("cannot infer the input size from dimensions %v", inputs[0].Dimensions)
+	if f.Kind == worker.KindUpscaler {
+		if s.size, err = models.UpscaleSide(inputs[0].Dimensions, f.Profile); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := checkLabelWidth(outputs[outIdx].Dimensions, len(labels)); err != nil {
+			return nil, err
+		}
+		s.size = f.Profile.InputSize
+		if s.size == 0 {
+			if s.size = models.InputSize(inputs[0].Dimensions, f.Profile.Layout); s.size <= 0 {
+				return nil, fmt.Errorf("cannot infer the input size from dimensions %v", inputs[0].Dimensions)
+			}
 		}
 	}
 	workers := sessionWorkers(e.cfg.Provider, e.cfg.Slots, s.size)
@@ -409,17 +445,19 @@ func checkLabelWidth(dims ort.Shape, n int) error {
 	return nil
 }
 
-func infer(s *session, frame []byte) ([]float32, error) {
+// run passes one frame through s and its output to read, which must not keep
+// it: ORT frees it on return.
+func (s *session) run(frame []byte, read func(shape ort.Shape, data []float32) error) error {
 	tensor := acquireTensor(s.size)
 	inputShape, err := buildTensor(frame, tensor, s.size, s.profile)
 	if err != nil {
 		releaseTensor(s.size, tensor)
-		return nil, err
+		return err
 	}
 	inputTensor, err := ort.NewTensor(inputShape, tensor)
 	if err != nil {
 		releaseTensor(s.size, tensor)
-		return nil, err
+		return err
 	}
 	// The pool gets the buffer back only after Destroy: the tensor aliases it.
 	outputs := []ort.Value{nil}
@@ -427,25 +465,35 @@ func infer(s *session, frame []byte) ([]float32, error) {
 	_ = inputTensor.Destroy()
 	releaseTensor(s.size, tensor)
 	if runErr != nil {
-		return nil, runErr
+		return runErr
 	}
 	defer func() { _ = outputs[0].Destroy() }()
 	outTensor, ok := outputs[0].(*ort.Tensor[float32])
 	if !ok {
-		return nil, fmt.Errorf("unexpected output type: %T", outputs[0])
+		return fmt.Errorf("unexpected output type: %T", outputs[0])
 	}
-	// GetData is ORT-owned memory that the deferred Destroy frees, so it
-	// is copied out.
-	data := outTensor.GetData()
+	return read(outTensor.GetShape(), outTensor.GetData())
+}
+
+func infer(s *session, frame []byte) ([]float32, error) {
+	var out []float32
+	err := s.run(frame, func(_ ort.Shape, data []float32) error {
+		out = s.scores(data)
+		return nil
+	})
+	return out, err
+}
+
+func (s *session) scores(data []float32) []float32 {
 	out := make([]float32, len(data))
 	if s.profile.Activation == "logits" {
 		for i, v := range data {
 			out[i] = float32(1 / (1 + math.Exp(-float64(v))))
 		}
-		return out, nil
+		return out
 	}
 	copy(out, data)
-	return out, nil
+	return out
 }
 
 func parseDirectMLDeviceID(v string) int {

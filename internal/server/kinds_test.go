@@ -68,7 +68,7 @@ func TestWithoutKindsTheAnswersAreThoseOfAWorkerWithoutTheUpscaler(t *testing.T)
 	}
 	ctx := context.Background()
 	info, err := c.Info(ctx)
-	if err != nil || !slices.Equal(info.Loaded, []string{"up", "wd"}) {
+	if err != nil || !slices.Contains(info.Tasks, worker.TaskUpscale) || !slices.Equal(info.Loaded, []string{"up", "wd"}) {
 		t.Errorf("info asked for kinds = %+v, %v", info, err)
 	}
 	cat, err := c.Catalog(ctx)

@@ -67,6 +67,12 @@ func (h fakeHandler) Run(ctx context.Context, req RunRequest) (RunResponse, erro
 	}
 	return RunResponse{Results: [][]FrameScores{{{Err: fmt.Sprint(req.Size)}}}}, nil
 }
+func (fakeHandler) Upscale(_ context.Context, req UpscaleRequest) (UpscaleResponse, error) {
+	if req.Size == 0 {
+		return UpscaleResponse{}, errors.New("no tile")
+	}
+	return UpscaleResponse{Pix: append([]byte(req.Model), req.Tile...)}, nil
+}
 func (fakeHandler) Status() Status                   { return Status{Loaded: []string{"m"}} }
 func (fakeHandler) ReleaseIdle(_ time.Duration) bool { return true }
 func (h fakeHandler) Unload(model string) {
@@ -203,5 +209,20 @@ func TestUnloadNamesTheModelToTheChild(t *testing.T) {
 	}
 	if err := (&Child{}).Unload(context.Background(), "wd"); err != nil {
 		t.Errorf("a child not running: %v", err)
+	}
+}
+
+func TestAnUpscaleGoesToTheChildAndItsErrorComesBack(t *testing.T) {
+	c := &Child{cmd: &exec.Cmd{}, conn: served(t, fakeHandler{})}
+	ctx := context.Background()
+	resp, err := c.Upscale(ctx, UpscaleRequest{Model: "up", Size: 1, Tile: []byte{1, 2, 3}})
+	if err != nil || !bytes.Equal(resp.Pix, []byte{'u', 'p', 1, 2, 3}) {
+		t.Errorf("upscale = %v, %v", resp.Pix, err)
+	}
+	if _, err := c.Upscale(ctx, UpscaleRequest{Model: "up"}); err == nil || err.Error() != "no tile" {
+		t.Errorf("a refused tile: %v", err)
+	}
+	if resp, err := c.conn.Call(ctx, Request{Method: MethodUpscale, Run: &RunRequest{}}); err != nil || resp.Err == "" {
+		t.Errorf("an upscale without its tile: %+v, %v", resp, err)
 	}
 }
