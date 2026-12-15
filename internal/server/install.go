@@ -180,7 +180,7 @@ func (s *Server) putRegistry(w http.ResponseWriter, r *http.Request) {
 		contract.WriteError(w, http.StatusConflict, worker.CodeStaleManifest, "the registry's signed list is more than 7 days old")
 	case errors.Is(err, manifest.ErrWithdrawn):
 		contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeWithdrawn, err.Error())
-	case errors.Is(err, registry.ErrNotTagger):
+	case errors.Is(err, registry.ErrNotModel):
 		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
 	case errors.Is(err, manifest.ErrSignature), errors.Is(err, manifest.ErrFormat), errors.Is(err, manifest.ErrNotListed):
 		contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeBadManifest, err.Error())

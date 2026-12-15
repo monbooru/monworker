@@ -40,7 +40,16 @@ func (s signer) bundle(t *testing.T, at time.Time, files map[string]string, with
 
 func (s signer) bundleListing(t *testing.T, at time.Time, files, others map[string]string, withdrawn ...string) manifest.Bundle {
 	t.Helper()
-	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}}
+	var gone []manifest.Withdrawn
+	for _, name := range withdrawn {
+		gone = append(gone, manifest.Withdrawn{Kind: "taggers", Name: name})
+	}
+	return s.sign(t, at, files, others, gone...)
+}
+
+func (s signer) sign(t *testing.T, at time.Time, files, others map[string]string, withdrawn ...manifest.Withdrawn) manifest.Bundle {
+	t.Helper()
+	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}, Withdrawn: withdrawn}
 	b := manifest.Bundle{Files: map[string][]byte{}}
 	for p, data := range others {
 		sum := sha256.Sum256([]byte(data))
@@ -50,9 +59,6 @@ func (s signer) bundleListing(t *testing.T, at time.Time, files, others map[stri
 		sum := sha256.Sum256([]byte(data))
 		m.Files[p] = hex.EncodeToString(sum[:])
 		b.Files[p] = []byte(data)
-	}
-	for _, name := range withdrawn {
-		m.Withdrawn = append(m.Withdrawn, manifest.Withdrawn{Kind: "taggers", Name: name})
 	}
 	body, err := json.Marshal(m)
 	if err != nil {
@@ -100,9 +106,14 @@ func TestABundleThatDoesNotCheckIsRefused(t *testing.T) {
 		{"a file changed", tampered, manifest.ErrNotListed},
 		{"another key", other.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`}), manifest.ErrSignature},
 		{"a withdrawn tagger", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`}, "new"), manifest.ErrWithdrawn},
-		{"a plugin", s.bundle(t, day, map[string]string{"plugins/x.json": `{}`}), registry.ErrNotTagger},
-		{"a tagger without model.json", s.bundle(t, day, map[string]string{"taggers/new/dispatch_default.json": `{}`}), registry.ErrNotTagger},
-		{"a file in a folder", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`, "taggers/new/a/b.json": `{}`}), registry.ErrNotTagger},
+		{"a plugin", s.bundle(t, day, map[string]string{"plugins/x.json": `{}`}), registry.ErrNotModel},
+		{"a tagger without model.json", s.bundle(t, day, map[string]string{"taggers/new/dispatch_default.json": `{}`}), registry.ErrNotModel},
+		{"a rule set", s.bundle(t, day, map[string]string{"rules/x.json": `{}`}), registry.ErrNotModel},
+		{"a path out of the folders", s.bundle(t, day, map[string]string{"upscalers/../taggers/model.json": `{}`}), registry.ErrNotModel},
+		{"an upscaler without model.json", s.bundle(t, day, map[string]string{"upscalers/new/profile_default.json": `{}`}), registry.ErrNotModel},
+		{"an upscaler named as a tagger", s.bundle(t, day, map[string]string{"upscalers/joytag/model.json": `{}`}), registry.ErrNotModel},
+		{"a tagger and an upscaler of one name", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`, "upscalers/new/model.json": `{}`}), registry.ErrNotModel},
+		{"a file in a folder", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`, "taggers/new/a/b.json": `{}`}), registry.ErrNotModel},
 	} {
 		if err := r.Accept(tc.b); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
@@ -279,5 +290,33 @@ func TestAReceivedTaggerStaysOnceItsManifestIsAWeekOld(t *testing.T) {
 	}
 	if got := registry.NewReceived(file, s.pub).Taggers(); !slices.Equal(got, []string{"new"}) {
 		t.Errorf("taggers = %v, want new kept: it was checked when it came", got)
+	}
+}
+
+func TestAReceivedUpscalerIsKeptBesideTheTaggers(t *testing.T) {
+	s := newSigner(t)
+	file := filepath.Join(t.TempDir(), "r.json")
+	r := registry.NewReceived(file, s.pub)
+	files := map[string]string{"upscalers/up/model.json": `{"kind":"upscaler"}`, "taggers/a/model.json": `{}`}
+	if err := r.Accept(s.bundle(t, day, files)); err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
+		if !slices.Equal(got.Upscalers(), []string{"up"}) || !slices.Equal(got.Taggers(), []string{"a"}) {
+			t.Errorf("upscalers %v, taggers %v", got.Upscalers(), got.Taggers())
+		}
+		if data, ok := got.File("up", "model.json"); !ok || string(data) != `{"kind":"upscaler"}` || len(got.Sums("up")) != 1 {
+			t.Errorf("up's model.json = %q, %v", data, ok)
+		}
+	}
+	gone := func(kind, name string) manifest.Withdrawn { return manifest.Withdrawn{Kind: kind, Name: name} }
+	if err := r.Accept(s.sign(t, day, nil, nil, gone("taggers", "up"), gone("upscalers", "a"))); err != nil || len(r.Upscalers()) != 1 || len(r.Taggers()) != 1 {
+		t.Errorf("a withdrawal of the other kind's name: %v, upscalers %v, taggers %v", err, r.Upscalers(), r.Taggers())
+	}
+	if err := r.Accept(s.sign(t, day, map[string]string{"upscalers/up/model.json": `{}`}, nil, gone("upscalers", "up"))); !errors.Is(err, manifest.ErrWithdrawn) {
+		t.Errorf("the bundle of a withdrawn upscaler: %v", err)
+	}
+	if err := r.Accept(s.sign(t, day, nil, nil, gone("upscalers", "up"))); err != nil || len(r.Upscalers()) != 0 || !r.Has("up") {
+		t.Errorf("once withdrawn: %v, upscalers %v, its files kept %v", err, r.Upscalers(), r.Has("up"))
 	}
 }

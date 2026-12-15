@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "kind": "upscaler",
+  "scale": 4,
+  "description": "4x upscaler for drawings, fine on photos (Real-ESRGAN x4plus anime 6B)",
+  "by": "xinntao",
+  "files": [
+    {
+      "url": "https://huggingface.co/skillsafe-ai/realesrgan-x4plus-anime-6b/resolve/c001be50fae1c7a2bae8b2b4dec5e6fcbdbcca96/model.onnx",
+      "filename": "model.onnx",
+      "size": 17939975,
+      "sha256": "9a029dae374b2cd4c3eb2dbbed857e22e6d785687c767aa12828e7356b9fb378"
+    }
+  ],
+  "gated": false,
+  "default_threshold": 0
+}

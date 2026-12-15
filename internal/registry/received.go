@@ -19,13 +19,14 @@ import (
 	"github.com/monbooru/monworker/internal/shared/manifest"
 )
 
-// ErrNotTagger is a bundle carrying a file outside taggers/NAME/, or a
-// tagger without its model.json.
-var ErrNotTagger = errors.New("not a tagger's registry files")
+// ErrNotModel is a bundle carrying a file outside taggers/NAME/ and
+// upscalers/NAME/, a model without its model.json, or one whose name a
+// model of the other kind has.
+var ErrNotModel = errors.New("not a tagger's or an upscaler's registry files")
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// Received holds the taggers monbooru sent with the registry's signed
+// Received holds the models monbooru sent with the registry's signed
 // manifest and the newest manifest taken, in one file read again when its
 // size or modification time moves, so the inference child sees them too.
 type Received struct {
@@ -38,11 +39,29 @@ type Received struct {
 	mod  time.Time
 }
 
-// keptFile keeps each tagger's files with the manifest they came with,
+// keptFile keeps each model's files with the manifest they came with,
 // which a newer one need not list.
 type keptFile struct {
 	manifest.Signed
-	Taggers map[string]manifest.Bundle `json:"taggers"`
+	Taggers   map[string]manifest.Bundle `json:"taggers"`
+	Upscalers map[string]manifest.Bundle `json:"upscalers,omitempty"`
+}
+
+func (k *keptFile) of(dir string) *map[string]manifest.Bundle {
+	if dir == upscalerDir {
+		return &k.Upscalers
+	}
+	return &k.Taggers
+}
+
+// find returns the registry folder of the received model name and its files.
+func (k *keptFile) find(name string) (string, manifest.Bundle, bool) {
+	for _, dir := range modelDirs {
+		if b, ok := (*k.of(dir))[name]; ok {
+			return dir, b, true
+		}
+	}
+	return "", manifest.Bundle{}, false
 }
 
 // Kept is what the worker received; empty, and taking nothing, until the
@@ -84,28 +103,30 @@ func (r *Received) load() {
 		logx.Warnf("registry: %s: %v", r.file, err)
 		return
 	}
-	taggers := map[string]manifest.Bundle{}
-	for name, b := range k.Taggers {
-		if err := r.check(name, b); err != nil {
-			logx.Warnf("registry: %s: %s: %v", r.file, name, err)
-			continue
+	for _, dir := range modelDirs {
+		held := *k.of(dir)
+		for name, b := range held {
+			if err := r.check(path.Join(dir, name), b); err != nil {
+				logx.Warnf("registry: %s: %s: %v", r.file, name, err)
+				delete(held, name)
+			}
 		}
-		taggers[name] = b
 	}
-	r.kept, r.m = keptFile{Signed: k.Signed, Taggers: taggers}, m
+	r.kept, r.m = k, m
 }
 
-// check is nil when b holds name's files alone, as its manifest lists them.
-func (r *Received) check(name string, b manifest.Bundle) error {
+// check is nil when b holds the files of the folder model alone, as its
+// manifest lists them.
+func (r *Received) check(model string, b manifest.Bundle) error {
 	if _, err := b.Verify(r.key); err != nil {
 		return err
 	}
-	byName, err := taggerFiles(b.Files)
+	byModel, err := modelFiles(b.Files)
 	if err != nil {
 		return err
 	}
-	if _, ok := byName[name]; !ok || len(byName) != 1 {
-		return ErrNotTagger
+	if _, ok := byModel[model]; !ok || len(byModel) != 1 {
+		return ErrNotModel
 	}
 	return nil
 }
@@ -119,20 +140,21 @@ func (r *Received) read() func() {
 	return r.mu.RUnlock
 }
 
-// taggerFiles groups a bundle's files by tagger, each one a model.json.
-func taggerFiles(files map[string][]byte) (map[string][]string, error) {
+// modelFiles groups a bundle's files by model folder, each with a model.json.
+func modelFiles(files map[string][]byte) (map[string][]string, error) {
 	out := map[string][]string{}
 	for p := range files {
-		rest, ok := strings.CutPrefix(p, "taggers/")
+		dir, rest, _ := strings.Cut(p, "/")
 		name, file, _ := strings.Cut(rest, "/")
-		if !ok || !nameRe.MatchString(name) || file == "" || path.Base(file) != file || file == "." || file == ".." {
-			return nil, fmt.Errorf("%s: %w", p, ErrNotTagger)
+		if !slices.Contains(modelDirs, dir) || !nameRe.MatchString(name) || file == "" || path.Base(file) != file || file == "." || file == ".." {
+			return nil, fmt.Errorf("%s: %w", p, ErrNotModel)
 		}
-		out[name] = append(out[name], p)
+		model := path.Join(dir, name)
+		out[model] = append(out[model], p)
 	}
-	for name := range out {
-		if _, ok := files[path.Join("taggers", name, "model.json")]; !ok {
-			return nil, fmt.Errorf("%s has no model.json: %w", name, ErrNotTagger)
+	for model := range out {
+		if _, ok := files[path.Join(model, "model.json")]; !ok {
+			return nil, fmt.Errorf("%s has no model.json: %w", model, ErrNotModel)
 		}
 	}
 	return out, nil
@@ -140,7 +162,7 @@ func taggerFiles(files map[string][]byte) (map[string][]string, error) {
 
 // Accept takes a bundle once its signature and files check, it is at most
 // manifest.MaxAge old and not older than the newest manifest taken, and it
-// withdraws none of its taggers. Each tagger it carries, an embedded one
+// withdraws none of its models. Each model it carries, an embedded one
 // included, runs with its files from then on, in place of those it ran
 // with; the others keep theirs, whatever the manifest lists.
 func (r *Received) Accept(b manifest.Bundle) error {
@@ -151,12 +173,12 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	if err := m.Fresh(time.Now()); err != nil {
 		return err
 	}
-	byName, err := taggerFiles(b.Files)
+	byModel, err := modelFiles(b.Files)
 	if err != nil {
 		return err
 	}
-	for name := range byName {
-		if m.IsWithdrawn("taggers", name) {
+	for model := range byModel {
+		if dir, name := path.Split(model); m.IsWithdrawn(path.Clean(dir), name) {
 			return fmt.Errorf("%s: %w", name, manifest.ErrWithdrawn)
 		}
 	}
@@ -166,18 +188,25 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	if err := m.NotOlder(r.m.At); err != nil {
 		return err
 	}
-	taggers := maps.Clone(r.kept.Taggers)
-	if taggers == nil {
-		taggers = map[string]manifest.Bundle{}
-	}
-	for name, paths := range byName {
+	kept := keptFile{Signed: b.Signed, Taggers: map[string]manifest.Bundle{}, Upscalers: map[string]manifest.Bundle{}}
+	maps.Copy(kept.Taggers, r.kept.Taggers)
+	maps.Copy(kept.Upscalers, r.kept.Upscalers)
+	for model, paths := range byModel {
+		dir, name := path.Split(model)
+		dir = path.Clean(dir)
+		held, has := embedded(name)
+		if !has {
+			held, _, has = kept.find(name)
+		}
+		if has && held != dir {
+			return fmt.Errorf("%s: %s/%s has this name: %w", model, held, name, ErrNotModel)
+		}
 		files := map[string][]byte{}
 		for _, p := range paths {
 			files[p] = b.Files[p]
 		}
-		taggers[name] = manifest.Bundle{Signed: b.Signed, Files: files}
+		(*kept.of(dir))[name] = manifest.Bundle{Signed: b.Signed, Files: files}
 	}
-	kept := keptFile{Signed: b.Signed, Taggers: taggers}
 	if r.file != "" {
 		data, err := json.Marshal(kept)
 		if err == nil {
@@ -194,10 +223,11 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	return nil
 }
 
-// File is one of a received tagger's registry files.
+// File is one of a received model's registry files.
 func (r *Received) File(name, file string) ([]byte, bool) {
 	defer r.read()()
-	data, ok := r.kept.Taggers[name].Files[path.Join("taggers", name, file)]
+	dir, b, _ := r.kept.find(name)
+	data, ok := b.Files[path.Join(dir, name, file)]
 	return data, ok
 }
 
@@ -205,7 +235,7 @@ func (r *Received) File(name, file string) ([]byte, bool) {
 // folder installed from it keeps its stock files.
 func (r *Received) Has(name string) bool {
 	defer r.read()()
-	_, ok := r.kept.Taggers[name]
+	_, _, ok := r.kept.find(name)
 	return ok
 }
 
@@ -213,7 +243,7 @@ func (r *Received) Has(name string) bool {
 // when none is kept.
 func (r *Received) Sums(name string) map[string]string {
 	defer r.read()()
-	b, ok := r.kept.Taggers[name]
+	_, b, ok := r.kept.find(name)
 	if !ok {
 		return nil
 	}
@@ -222,11 +252,16 @@ func (r *Received) Sums(name string) map[string]string {
 
 // Taggers are the received taggers the release does not list and the
 // newest manifest does not withdraw, by name.
-func (r *Received) Taggers() []string {
+func (r *Received) Taggers() []string { return r.listed(taggerDir) }
+
+// Upscalers are the received upscalers, as Taggers are.
+func (r *Received) Upscalers() []string { return r.listed(upscalerDir) }
+
+func (r *Received) listed(dir string) []string {
 	defer r.read()()
 	var out []string
-	for name := range r.kept.Taggers {
-		if !slices.Contains(Taggers, name) && !r.m.IsWithdrawn("taggers", name) {
+	for name := range *r.kept.of(dir) {
+		if !Embeds(name) && !r.m.IsWithdrawn(dir, name) {
 			out = append(out, name)
 		}
 	}
