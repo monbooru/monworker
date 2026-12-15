@@ -15,13 +15,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/monbooru/monworker/internal/infer"
-	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
 	"github.com/monbooru/monworker/internal/onnxtest"
 	"github.com/monbooru/monworker/internal/registry"
