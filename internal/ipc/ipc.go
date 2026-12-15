@@ -212,7 +212,8 @@ func (c *Conn) send(req Request) error {
 }
 
 // Call returns ctx's error on a cancel, which the child is told of, and
-// any other error when the connection is gone.
+// any other error when the connection is gone. A cancelled tile returns once
+// the child is done with it: two at once would take twice its gigabytes.
 func (c *Conn) Call(ctx context.Context, req Request) (Response, error) {
 	ch := make(chan Response, 1)
 	c.mu.Lock()
@@ -234,17 +235,24 @@ func (c *Conn) Call(ctx context.Context, req Request) (Response, error) {
 		_ = c.Close()
 		return Response{}, fmt.Errorf("ipc write: %w", err)
 	}
+	var resp Response
+	var ok bool
 	select {
-	case resp, ok := <-ch:
-		if !ok {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return Response{}, c.err
-		}
-		return resp, nil
+	case resp, ok = <-ch:
 	case <-ctx.Done():
-		forget()
 		_ = c.send(Request{ID: req.ID, Method: MethodCancel})
-		return Response{}, ctx.Err()
+		if req.Method != MethodUpscale {
+			forget()
+			return Response{}, ctx.Err()
+		}
+		if _, ok = <-ch; ok {
+			return Response{}, ctx.Err()
+		}
 	}
+	if !ok {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return Response{}, c.err
+	}
+	return resp, nil
 }

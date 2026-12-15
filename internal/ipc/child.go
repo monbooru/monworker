@@ -268,8 +268,8 @@ func (c *Child) infer(ctx context.Context, req Request) (Response, error) {
 	resp, err := conn.Call(ctx, req)
 	c.mu.RUnlock()
 	if err != nil {
-		if ctx.Err() != nil {
-			return Response{}, ctx.Err()
+		if errors.Is(err, ctx.Err()) {
+			return Response{}, err
 		}
 		return Response{}, c.drop(conn, err)
 	}

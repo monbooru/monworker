@@ -54,6 +54,59 @@ func TestHandshakeAcceptsOnlyTheSpawnToken(t *testing.T) {
 	}
 }
 
+type tileHandler struct {
+	fakeHandler
+	started, end chan struct{}
+}
+
+func (h tileHandler) Upscale(ctx context.Context, _ UpscaleRequest) (UpscaleResponse, error) {
+	h.started <- struct{}{}
+	<-h.end
+	return UpscaleResponse{}, ctx.Err()
+}
+
+func TestACancelledTileReturnsOnceTheChildIsDoneWithIt(t *testing.T) {
+	h := tileHandler{started: make(chan struct{}), end: make(chan struct{})}
+	c := served(t, h)
+	ctx, cancel := context.WithCancel(context.Background())
+	tile := make(chan error, 1)
+	go func() {
+		_, err := c.Call(ctx, Request{Method: MethodUpscale, Upscale: &UpscaleRequest{}})
+		tile <- err
+	}()
+	<-h.started
+	cancel()
+	select {
+	case err := <-tile:
+		t.Errorf("the call returned while the child runs the tile: %v", err)
+		close(h.end)
+	case <-time.After(50 * time.Millisecond):
+		close(h.end)
+		if err := <-tile; !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled tile: %v", err)
+		}
+	}
+}
+
+func TestAChildGoneWithACancelledTileIsDropped(t *testing.T) {
+	front, child := net.Pipe()
+	c := &Child{cmd: &exec.Cmd{}, conn: NewConn(front)}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		var req Request
+		_ = readFrame(child, &req)
+		cancel()
+		_ = readFrame(child, &req)
+		_ = child.Close()
+	}()
+	if _, err := c.Upscale(ctx, UpscaleRequest{}); err == nil {
+		t.Fatal("Upscale: want an error once the child is gone")
+	}
+	if c.conn != nil {
+		t.Error("the dead child's connection was kept")
+	}
+}
+
 type fakeHandler struct {
 	started  chan struct{}
 	unloaded chan string
