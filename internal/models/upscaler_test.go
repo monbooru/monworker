@@ -2,7 +2,6 @@ package models
 
 import (
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -117,43 +116,14 @@ func TestAnUpscalerItCannotRunIsListedWithTheReason(t *testing.T) {
 	}
 }
 
-func TestEveryRegistryUpscalerIsOneTheWorkerRuns(t *testing.T) {
-	if !slices.Contains(registry.Upscalers, "realesrgan-x4") {
-		t.Fatalf("embedded upscalers = %v", registry.Upscalers)
-	}
-	dir := t.TempDir()
-	for _, name := range registry.Upscalers {
-		e, ok := Listed(name)
-		if !ok || e.Kind != worker.KindUpscaler || e.Description == "" || len(e.Registry) == 0 {
-			t.Errorf("%s: entry = %+v, %v", name, e, ok)
-		}
-		data, err := registry.File(name, "model.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var m worker.ModelFile
-		if err := json.Unmarshal(data, &m); err != nil {
-			t.Fatal(err)
-		}
-		if written, _ := json.MarshalIndent(m, "", "  "); string(written)+"\n" != string(data) {
-			t.Errorf("%s's model.json is not in the written form:\n%s", name, written)
-		}
-		mustMkdirAll(t, filepath.Join(dir, name), 0o755)
-		mustWriteFile(t, filepath.Join(dir, name, "model.onnx"), onnxtest.Upscaler(e.Scale, 0), 0o644)
-		if f := Open(dir, name); f.Err != nil || f.Scale != e.Scale {
-			t.Errorf("%s with its model: scale %d, %v", name, f.Scale, f.Err)
-		}
-	}
-}
-
 func TestAReceivedUpscalerIsInTheCatalogUntilItIsWithdrawn(t *testing.T) {
 	priv := useReceived(t)
 	dir := t.TempDir()
 	at := time.Now().UTC().Truncate(time.Second)
-	model := `{"version": 1, "kind": "upscaler", "scale": 2, "description": "sent", "files": [{"url": "https://example.org/m.onnx", "filename": "model.onnx", "size": 5, "sha256": "ab"}]}`
-	receivePaths(t, priv, at, map[string][]byte{"upscalers/sent-x2/model.json": []byte(model)})
+	plugin := `{"models": [{"name": "sent-x2", "kind": "upscaler", "scale": 2, "description": "sent", "files": [{"url": "https://example.org/m.onnx", "filename": "model.onnx", "size": 5, "sha256": "ab"}]}]}`
+	receivePaths(t, priv, at, map[string][]byte{"plugins/viewer.json": []byte(plugin)})
 	e, ok := Listed("sent-x2")
-	if !ok || e.Kind != worker.KindUpscaler || e.Scale != 2 || len(e.Registry) != 1 {
+	if !ok || e.Kind != worker.KindUpscaler || e.Scale != 2 || e.Description != "sent" || len(e.Files) != 1 || e.Registry["viewer.json"] == "" {
 		t.Fatalf("listed = %+v, %v", e, ok)
 	}
 	mustMkdirAll(t, filepath.Join(dir, "sent-x2"), 0o755)
@@ -165,7 +135,7 @@ func TestAReceivedUpscalerIsInTheCatalogUntilItIsWithdrawn(t *testing.T) {
 		}
 	}
 	runs()
-	receivePaths(t, priv, at.Add(time.Minute), nil, manifest.Withdrawn{Kind: "upscalers", Name: "sent-x2"})
+	receivePaths(t, priv, at.Add(time.Minute), nil, manifest.Withdrawn{Kind: "plugins", Name: "viewer"})
 	if _, ok := Listed("sent-x2"); ok {
 		t.Error("a withdrawn upscaler is still listed")
 	}
@@ -175,14 +145,16 @@ func TestAReceivedUpscalerIsInTheCatalogUntilItIsWithdrawn(t *testing.T) {
 	runs()
 }
 
-func TestTheCatalogsOrderIsTheTaggersThenTheUpscalers(t *testing.T) {
+func TestTheCatalogsOrderIsTheTaggersTheReceivedThenTheFolders(t *testing.T) {
+	priv := useReceived(t)
 	dir := t.TempDir()
 	installUpscaler(t, dir, "a-folder", x4, onnxtest.Upscaler(4, 0), nil)
+	receivePaths(t, priv, time.Now().UTC().Truncate(time.Second), map[string][]byte{"plugins/viewer.json": []byte(`{"models": [{"name": "sent-x4", "kind": "upscaler", "scale": 4}]}`)})
 	var names []string
 	for _, e := range Catalog(dir) {
 		names = append(names, e.Name)
 	}
-	if want := slices.Concat(registry.Taggers, registry.Upscalers, []string{"a-folder"}); fmt.Sprint(names) != fmt.Sprint(want) {
+	if want := slices.Concat(registry.Taggers, []string{"sent-x4", "a-folder"}); !slices.Equal(names, want) {
 		t.Errorf("catalog = %v, want %v", names, want)
 	}
 }

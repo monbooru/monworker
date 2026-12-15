@@ -18,7 +18,7 @@ import (
 func addUpscaler(t *testing.T, modelsDir, name string) {
 	t.Helper()
 	mustWrite(t, filepath.Join(modelsDir, name, "model.onnx"), string(onnxtest.Upscaler(4, 0)))
-	mustWrite(t, filepath.Join(modelsDir, name, "model.json"), `{"version": 1, "kind": "upscaler", "scale": 4, "description": "test"}`)
+	mustWrite(t, filepath.Join(modelsDir, name, "model.json"), `{"version": 1, "kind": "upscaler", "scale": 4, "description": "test", "files": [{"url": "https://example.org/b.onnx", "filename": "b.onnx"}]}`)
 }
 
 func raw(t *testing.T, c *worker.Client, path string) string {
@@ -62,7 +62,7 @@ func TestWithoutKindsTheAnswersAreThoseOfAWorkerWithoutTheUpscaler(t *testing.T)
 		if got := raw(t, c, p); got != before[p] {
 			t.Errorf("%s:\n got %s\nwant %s", p, got, before[p])
 		}
-		if strings.Contains(before[p], "upscale") || strings.Contains(before[p], "realesrgan") {
+		if strings.Contains(before[p], "upscale") {
 			t.Errorf("%s names an upscaler: %s", p, before[p])
 		}
 	}
@@ -72,7 +72,7 @@ func TestWithoutKindsTheAnswersAreThoseOfAWorkerWithoutTheUpscaler(t *testing.T)
 		t.Errorf("info asked for kinds = %+v, %v", info, err)
 	}
 	cat, err := c.Catalog(ctx)
-	if i := slices.IndexFunc(cat, func(e worker.CatalogEntry) bool { return e.Name == "realesrgan-x4" }); err != nil || i < 0 || cat[i].Kind != worker.KindUpscaler || cat[i].Scale != 4 || cat[i].Command == "" {
+	if i := slices.IndexFunc(cat, func(e worker.CatalogEntry) bool { return e.Name == "up" }); err != nil || i < 0 || cat[i].Kind != worker.KindUpscaler || cat[i].Scale != 4 || cat[i].Command == "" {
 		t.Errorf("the catalog asked for kinds: %+v, %v", cat, err)
 	}
 	if m := readyModel(t, c, "up"); m.Kind != worker.KindUpscaler || m.Scale != 4 || m.Input.Size != 576 {

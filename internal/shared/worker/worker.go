@@ -30,7 +30,8 @@ const (
 	PathUpscale = "/v1/upscale"
 	// PathRegistry takes the registry's signed manifest with a model's
 	// registry files, which replace those the worker ran it with. Each is
-	// named by its path in the registry, RegistryDir(kind)/NAME/FILE.
+	// named by its path in the registry: a tagger's are under taggers/NAME/,
+	// an upscaler's is the plugins/NAME.json of a plugin that declares it.
 	PathRegistry = "/v1/registry"
 )
 
@@ -92,18 +93,6 @@ const UpscaleKept = 10 * time.Minute
 // UpscaleFits reports whether a frame's upscaled copy is within the limit.
 func UpscaleFits(width, height, scale int) bool {
 	return width > 0 && height > 0 && scale > 0 && width <= MaxUpscaleSide/scale && height <= MaxUpscaleSide/scale
-}
-
-// RegistryDir is the registry's folder for the models of kind, "" for a
-// kind it has none for.
-func RegistryDir(kind string) string {
-	switch kind {
-	case KindTagger, "":
-		return "taggers"
-	case KindUpscaler:
-		return "upscalers"
-	}
-	return ""
 }
 
 // AskedKinds tells which kinds of model the answer to r may name.
@@ -207,7 +196,8 @@ type CatalogEntry struct {
 	// The operator runs it in the models directory; empty when nothing is missing.
 	Command string `json:"command,omitempty"`
 	// Registry is the sha256 of each registry file the worker runs the
-	// model with, by file name; empty for a folder of the operator's.
+	// model with, by file name, NAME.json for a plugin's; empty for a folder
+	// of the operator's.
 	Registry map[string]string `json:"registry,omitempty"`
 }
 
@@ -237,6 +227,32 @@ type ModelFile struct {
 func (m ModelFile) Entry(name string) CatalogEntry {
 	return CatalogEntry{Name: name, Kind: m.Kind, Scale: m.Scale, Description: m.Description, Files: m.Files, Gated: m.Gated,
 		DefaultThreshold: m.DefaultThreshold, DefaultThresholds: m.DefaultThresholds, DefaultTopK: m.DefaultTopK}
+}
+
+// PluginModel is a model as the registry file of a plugin that runs it
+// declares it.
+type PluginModel struct {
+	Name        string        `json:"name"`
+	Kind        string        `json:"kind"`
+	Scale       int           `json:"scale,omitempty"`
+	Description string        `json:"description"`
+	By          string        `json:"by"`
+	Files       []CatalogFile `json:"files"`
+	Gated       bool          `json:"gated"`
+}
+
+// ModelFile is the model.json of a folder that holds the model.
+func (m PluginModel) ModelFile() ModelFile {
+	return ModelFile{Version: 1, Kind: m.Kind, Scale: m.Scale, Description: m.Description, By: m.By, Files: m.Files, Gated: m.Gated}
+}
+
+// PluginModels are the models a plugin's registry file declares.
+func PluginModels(file []byte) ([]PluginModel, error) {
+	var doc struct {
+		Models []PluginModel `json:"models"`
+	}
+	err := json.Unmarshal(file, &doc)
+	return doc.Models, err
 }
 
 type TagRequest struct {

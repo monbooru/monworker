@@ -8,10 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,18 +111,21 @@ func TestABundleThatDoesNotCheckIsRefused(t *testing.T) {
 		{"a plugin", s.bundle(t, day, map[string]string{"plugins/x.json": `{}`}), registry.ErrNotModel},
 		{"a tagger without model.json", s.bundle(t, day, map[string]string{"taggers/new/dispatch_default.json": `{}`}), registry.ErrNotModel},
 		{"a rule set", s.bundle(t, day, map[string]string{"rules/x.json": `{}`}), registry.ErrNotModel},
-		{"a path out of the folders", s.bundle(t, day, map[string]string{"upscalers/../taggers/model.json": `{}`}), registry.ErrNotModel},
-		{"an upscaler without model.json", s.bundle(t, day, map[string]string{"upscalers/new/profile_default.json": `{}`}), registry.ErrNotModel},
-		{"an upscaler named as a tagger", s.bundle(t, day, map[string]string{"upscalers/joytag/model.json": `{}`}), registry.ErrNotModel},
-		{"a tagger and an upscaler of one name", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`, "upscalers/new/model.json": `{}`}), registry.ErrNotModel},
+		{"a path out of the folders", s.bundle(t, day, map[string]string{"plugins/../taggers/model.json": `{}`}), registry.ErrNotModel},
+		{"a plugin out of its folder", s.bundle(t, day, map[string]string{"plugins/a/up.json": declares(4, "up")}), registry.ErrNotModel},
+		{"a plugin's model named as a path", s.bundle(t, day, map[string]string{"plugins/up.json": declares(4, "../up")}), registry.ErrNotModel},
+		{"a plugin's model of another kind", s.bundle(t, day, map[string]string{"plugins/up.json": strings.Replace(declares(4, "up"), "upscaler", "tagger", 1)}), registry.ErrNotModel},
+		{"an upscaler named as a built-in tagger", s.bundle(t, day, map[string]string{"plugins/up.json": declares(4, "joytag")}), registry.ErrNotModel},
+		{"a tagger and an upscaler of one name", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`, "plugins/up.json": declares(4, "new")}), registry.ErrNotModel},
+		{"a withdrawn plugin", s.sign(t, day, map[string]string{"plugins/up.json": declares(4, "up")}, nil, manifest.Withdrawn{Kind: "plugins", Name: "up"}), manifest.ErrWithdrawn},
 		{"a file in a folder", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`, "taggers/new/a/b.json": `{}`}), registry.ErrNotModel},
 	} {
 		if err := r.Accept(tc.b); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
 		}
 	}
-	if len(r.Taggers()) != 0 {
-		t.Errorf("a refused bundle left %v", r.Taggers())
+	if len(r.Taggers())+len(r.Upscalers()) != 0 {
+		t.Errorf("a refused bundle left %v and %v", r.Taggers(), r.Upscalers())
 	}
 }
 
@@ -293,30 +298,110 @@ func TestAReceivedTaggerStaysOnceItsManifestIsAWeekOld(t *testing.T) {
 	}
 }
 
-func TestAReceivedUpscalerIsKeptBesideTheTaggers(t *testing.T) {
+func declares(scale int, names ...string) string {
+	var models []string
+	for _, name := range names {
+		models = append(models, fmt.Sprintf(`{"name":%q,"kind":"upscaler","scale":%d}`, name, scale))
+	}
+	return `{"format":2,"models":[` + strings.Join(models, ",") + `]}`
+}
+
+func scaleOf(t *testing.T, r *registry.Received, name string) int {
+	t.Helper()
+	var m struct {
+		Version, Scale int
+		Kind           string
+	}
+	data, ok := r.File(name, "model.json")
+	if !ok {
+		return 0
+	}
+	if err := json.Unmarshal(data, &m); err != nil || m.Version != 1 || m.Kind != "upscaler" {
+		t.Fatalf("%s's model.json = %s, %v", name, data, err)
+	}
+	return m.Scale
+}
+
+func withdrawn(plugins ...string) []manifest.Withdrawn {
+	var out []manifest.Withdrawn
+	for _, name := range plugins {
+		out = append(out, manifest.Withdrawn{Kind: "plugins", Name: name})
+	}
+	return out
+}
+
+func TestTheUpscalersAPluginDeclaresAreKeptBesideTheTaggers(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
 	r := registry.NewReceived(file, s.pub)
-	files := map[string]string{"upscalers/up/model.json": `{"kind":"upscaler"}`, "taggers/a/model.json": `{}`}
-	if err := r.Accept(s.bundle(t, day, files)); err != nil {
+	plugin := declares(4, "up", "up-too")
+	if err := r.Accept(s.bundle(t, day, map[string]string{"plugins/viewer.json": plugin, "taggers/a/model.json": `{}`})); err != nil {
 		t.Fatal(err)
 	}
 	for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
-		if !slices.Equal(got.Upscalers(), []string{"up"}) || !slices.Equal(got.Taggers(), []string{"a"}) {
+		if !slices.Equal(got.Upscalers(), []string{"up", "up-too"}) || !slices.Equal(got.Taggers(), []string{"a"}) {
 			t.Errorf("upscalers %v, taggers %v", got.Upscalers(), got.Taggers())
 		}
-		if data, ok := got.File("up", "model.json"); !ok || string(data) != `{"kind":"upscaler"}` || len(got.Sums("up")) != 1 {
-			t.Errorf("up's model.json = %q, %v", data, ok)
+		sum := sha256.Sum256([]byte(plugin))
+		if scaleOf(t, got, "up") != 4 || !maps.Equal(got.Sums("up"), map[string]string{"viewer.json": hex.EncodeToString(sum[:])}) {
+			t.Errorf("up: scale %d, sums %v", scaleOf(t, got, "up"), got.Sums("up"))
+		}
+		if _, ok := got.File("up", "profile_default.json"); ok {
+			t.Error("an upscaler has a file its plugin does not declare")
 		}
 	}
-	gone := func(kind, name string) manifest.Withdrawn { return manifest.Withdrawn{Kind: kind, Name: name} }
-	if err := r.Accept(s.sign(t, day, nil, nil, gone("taggers", "up"), gone("upscalers", "a"))); err != nil || len(r.Upscalers()) != 1 || len(r.Taggers()) != 1 {
+	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/up/model.json": `{}`})); !errors.Is(err, registry.ErrNotModel) {
+		t.Errorf("a tagger named as a kept upscaler: %v", err)
+	}
+	if err := r.Accept(s.bundle(t, day, map[string]string{"plugins/other.json": declares(4, "a")})); !errors.Is(err, registry.ErrNotModel) {
+		t.Errorf("an upscaler named as a kept tagger: %v", err)
+	}
+	if err := r.Accept(s.sign(t, day, nil, nil, manifest.Withdrawn{Kind: "taggers", Name: "viewer"}, manifest.Withdrawn{Kind: "plugins", Name: "a"})); err != nil || len(r.Upscalers()) != 2 || len(r.Taggers()) != 1 {
 		t.Errorf("a withdrawal of the other kind's name: %v, upscalers %v, taggers %v", err, r.Upscalers(), r.Taggers())
 	}
-	if err := r.Accept(s.sign(t, day, map[string]string{"upscalers/up/model.json": `{}`}, nil, gone("upscalers", "up"))); !errors.Is(err, manifest.ErrWithdrawn) {
-		t.Errorf("the bundle of a withdrawn upscaler: %v", err)
+	if err := r.Accept(s.sign(t, day, nil, nil, withdrawn("viewer")...)); err != nil || len(r.Upscalers()) != 0 || !r.Has("up") || scaleOf(t, r, "up") != 4 {
+		t.Errorf("once withdrawn: %v, upscalers %v, its file kept %v", err, r.Upscalers(), r.Has("up"))
 	}
-	if err := r.Accept(s.sign(t, day, nil, nil, gone("upscalers", "up"))); err != nil || len(r.Upscalers()) != 0 || !r.Has("up") {
-		t.Errorf("once withdrawn: %v, upscalers %v, its files kept %v", err, r.Upscalers(), r.Has("up"))
+}
+
+func TestAModelTwoPluginsDeclareGoesWithTheLastOfThem(t *testing.T) {
+	s := newSigner(t)
+	file := filepath.Join(t.TempDir(), "r.json")
+	r := registry.NewReceived(file, s.pub)
+	accept := func(hour int, files map[string]string, gone ...string) {
+		t.Helper()
+		if err := r.Accept(s.sign(t, day.Add(time.Duration(hour)*time.Hour), files, nil, withdrawn(gone...)...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when string, scale int, listed bool) {
+		t.Helper()
+		for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
+			if scaleOf(t, got, "up") != scale || slices.Contains(got.Upscalers(), "up") != listed {
+				t.Errorf("%s: scale %d, listed %v, want %d, %v", when, scaleOf(t, got, "up"), got.Upscalers(), scale, listed)
+			}
+		}
+	}
+	accept(0, map[string]string{"plugins/z.json": declares(2, "up")})
+	accept(1, map[string]string{"plugins/a.json": declares(4, "up")})
+	check("the newer declaration", 4, true)
+	accept(2, map[string]string{"plugins/z.json": declares(2, "up")})
+	check("the older plugin's newer file", 2, true)
+	accept(3, nil, "z")
+	check("one of the two withdrawn", 4, true)
+	accept(4, nil, "z", "a")
+	check("both withdrawn", 2, false)
+}
+
+func TestAModelItsPluginNoLongerDeclaresKeepsItsFile(t *testing.T) {
+	s := newSigner(t)
+	r := registry.NewReceived(filepath.Join(t.TempDir(), "r.json"), s.pub)
+	for hour, name := range []string{"old-x4", "new-x4"} {
+		if err := r.Accept(s.bundle(t, day.Add(time.Duration(hour)*time.Hour), map[string]string{"plugins/viewer.json": declares(4, name)})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(r.Upscalers(), []string{"new-x4", "old-x4"}) || scaleOf(t, r, "old-x4") != 4 {
+		t.Errorf("upscalers = %v", r.Upscalers())
 	}
 }

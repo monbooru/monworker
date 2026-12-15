@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/monbooru/monworker/internal/registry"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 func TestReadLabelsCamieJSON_Fixture(t *testing.T) {
@@ -68,9 +67,6 @@ func TestEveryRegistryTaggerLoads(t *testing.T) {
 		byName[e.Name] = true
 		if e.Description == "" || len(e.Files) == 0 {
 			t.Errorf("%s: entry lacks a description or files: %+v", e.Name, e)
-		}
-		if e.Kind == worker.KindUpscaler {
-			continue
 		}
 		label := ""
 		for _, f := range e.Files {

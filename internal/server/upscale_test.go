@@ -335,7 +335,6 @@ func TestAnUpscaleIsRefused(t *testing.T) {
 		{"a name that leaves the folder", "../up", ok, http.StatusNotFound, worker.CodeUnknownModel},
 		{"no such model", "nope", ok, http.StatusNotFound, worker.CodeUnknownModel},
 		{"a model without its file", "empty", ok, http.StatusConflict, worker.CodeNotReady},
-		{"an embedded one not installed", "realesrgan-x4", ok, http.StatusConflict, worker.CodeNotReady},
 	} {
 		var se *worker.StatusError
 		if _, err := c.Upscale(context.Background(), worker.UpscaleRequest{Model: tc.model}, tc.frame); !errors.As(err, &se) || se.Status != tc.status || se.Code != tc.code {
@@ -385,8 +384,8 @@ func TestAnUpscalerInstallsThroughTheReceiveRouteAndRuns(t *testing.T) {
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Second)
 	model := string(onnxtest.Upscaler(4, 0))
-	sent := map[string]string{"upscalers/sent-x4/model.json": fmt.Sprintf(
-		`{"version":1,"kind":"upscaler","scale":4,"description":"sent","files":[{"url":"https://example.org/m.onnx","filename":"model.onnx","size":%d,"sha256":%q}]}`, len(model), sha(model))}
+	sent := map[string]string{"plugins/viewer.json": fmt.Sprintf(
+		`{"format":2,"models":[{"name":"sent-x4","kind":"upscaler","scale":4,"description":"sent","files":[{"url":"https://example.org/m.onnx","filename":"model.onnx","size":%d,"sha256":%q}]}]}`, len(model), sha(model))}
 	if err := c.PutRegistry(ctx, signBundle(t, priv, at, sent)); err != nil {
 		t.Fatal(err)
 	}
@@ -407,11 +406,11 @@ func TestAnUpscalerInstallsThroughTheReceiveRouteAndRuns(t *testing.T) {
 	if out := resultOf(t, c, job.ID); out.Bounds() != image.Rect(0, 0, 16, 16) {
 		t.Errorf("result of %v", out.Bounds())
 	}
-	if status, code := statusOf(put(c, "realesrgan-x4", "model.onnx", 3, "abc")); status != http.StatusBadRequest || code != worker.CodeBadRequest {
-		t.Errorf("a wrong length for the embedded upscaler: %d %s", status, code)
+	if status, code := statusOf(put(c, "sent-x4", "model.onnx", 3, "abc")); status != http.StatusBadRequest || code != worker.CodeBadRequest {
+		t.Errorf("a wrong length: %d %s", status, code)
 	}
 	if status, code := statusOf(c.PutRegistry(ctx, signBundle(t, priv, at, map[string]string{"plugins/x.json": "{}"}))); status != http.StatusBadRequest || code != worker.CodeBadRequest {
-		t.Errorf("a path outside taggers/ and upscalers/: %d %s", status, code)
+		t.Errorf("a plugin that declares no model: %d %s", status, code)
 	}
 }
 

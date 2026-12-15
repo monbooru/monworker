@@ -17,12 +17,19 @@ import (
 	"github.com/monbooru/monworker/internal/shared/fsx"
 	"github.com/monbooru/monworker/internal/shared/logx"
 	"github.com/monbooru/monworker/internal/shared/manifest"
+	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
-// ErrNotModel is a bundle carrying a file outside taggers/NAME/ and
-// upscalers/NAME/, a model without its model.json, or one whose name a
-// model of the other kind has.
-var ErrNotModel = errors.New("not a tagger's or an upscaler's registry files")
+// ErrNotModel is a bundle carrying a file that is neither under
+// taggers/NAME/ nor a plugins/NAME.json declaring an upscaler, a tagger
+// without its model.json, or a model whose name one of the other kind has.
+var ErrNotModel = errors.New("not a tagger's registry files, nor a plugin's that declares an upscaler")
+
+const (
+	taggersDir = "taggers"
+	pluginsDir = "plugins"
+	modelFile  = "model.json"
+)
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
@@ -30,38 +37,33 @@ var nameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // manifest and the newest manifest taken, in one file read again when its
 // size or modification time moves, so the inference child sees them too.
 type Received struct {
-	file string
-	key  ed25519.PublicKey
-	mu   sync.RWMutex
-	kept keptFile
-	m    manifest.Manifest
-	size int64
-	mod  time.Time
+	file      string
+	key       ed25519.PublicKey
+	mu        sync.RWMutex
+	kept      keptFile
+	upscalers map[string]upscaler
+	m         manifest.Manifest
+	size      int64
+	mod       time.Time
 }
 
 // keptFile keeps each model's files with the manifest they came with,
-// which a newer one need not list.
+// which a newer one need not list: a tagger's by its name, an upscaler's
+// by its name, then by plugin.
 type keptFile struct {
 	manifest.Signed
-	Taggers   map[string]manifest.Bundle `json:"taggers"`
-	Upscalers map[string]manifest.Bundle `json:"upscalers,omitempty"`
+	Taggers   map[string]manifest.Bundle            `json:"taggers"`
+	Upscalers map[string]map[string]manifest.Bundle `json:"plugin_models,omitempty"`
 }
 
-func (k *keptFile) of(dir string) *map[string]manifest.Bundle {
-	if dir == upscalerDir {
-		return &k.Upscalers
-	}
-	return &k.Taggers
-}
-
-// find returns the registry folder of the received model name and its files.
-func (k *keptFile) find(name string) (string, manifest.Bundle, bool) {
-	for _, dir := range modelDirs {
-		if b, ok := (*k.of(dir))[name]; ok {
-			return dir, b, true
-		}
-	}
-	return "", manifest.Bundle{}, false
+// upscaler is a received one as the plugin file that came last declares it,
+// one the registry did not withdraw first.
+type upscaler struct {
+	doc    []byte
+	sums   map[string]string
+	plugin string
+	at     time.Time
+	listed bool
 }
 
 // Kept is what the worker received; empty, and taking nothing, until the
@@ -103,32 +105,77 @@ func (r *Received) load() {
 		logx.Warnf("registry: %s: %v", r.file, err)
 		return
 	}
-	for _, dir := range modelDirs {
-		held := *k.of(dir)
-		for name, b := range held {
-			if err := r.check(path.Join(dir, name), b); err != nil {
-				logx.Warnf("registry: %s: %s: %v", r.file, name, err)
-				delete(held, name)
-			}
+	maps.DeleteFunc(k.Taggers, func(name string, b manifest.Bundle) bool {
+		_, err := b.Verify(r.key)
+		if err == nil {
+			err = checkTagger(name, b.Files)
 		}
+		if err != nil {
+			logx.Warnf("registry: %s: %s: %v", r.file, name, err)
+		}
+		return err != nil
+	})
+	for name, byPlugin := range k.Upscalers {
+		maps.DeleteFunc(byPlugin, func(plugin string, b manifest.Bundle) bool {
+			_, err := b.Verify(r.key)
+			if _, ok := declared(plugin, b.Files)[name]; err == nil && !ok {
+				err = ErrNotModel
+			}
+			if err != nil {
+				logx.Warnf("registry: %s: %s of plugin %s: %v", r.file, name, plugin, err)
+			}
+			return err != nil
+		})
 	}
-	r.kept, r.m = k, m
+	r.take(k, m)
 }
 
-// check is nil when b holds the files of the folder model alone, as its
-// manifest lists them.
-func (r *Received) check(model string, b manifest.Bundle) error {
-	if _, err := b.Verify(r.key); err != nil {
-		return err
+// checkTagger is nil when files are the tagger name's alone.
+func checkTagger(name string, files map[string][]byte) error {
+	g, err := group(files)
+	if err == nil && (len(g.taggers) != 1 || g.taggers[name] == nil || len(g.plugins) > 0) {
+		err = ErrNotModel
 	}
-	byModel, err := modelFiles(b.Files)
+	return err
+}
+
+// declared are the upscalers the plugin's file declares, by name.
+func declared(plugin string, files map[string][]byte) map[string]worker.ModelFile {
+	models, err := worker.PluginModels(files[pluginPath(plugin)])
 	if err != nil {
-		return err
+		return nil
 	}
-	if _, ok := byModel[model]; !ok || len(byModel) != 1 {
-		return ErrNotModel
+	out := map[string]worker.ModelFile{}
+	for _, m := range models {
+		if m.Kind == worker.KindUpscaler && nameRe.MatchString(m.Name) {
+			out[m.Name] = m.ModelFile()
+		}
 	}
-	return nil
+	return out
+}
+
+func pluginPath(name string) string { return pluginsDir + "/" + name + ".json" }
+
+// take makes k what is kept, m its manifest. Caller holds r.mu for writing.
+func (r *Received) take(k keptFile, m manifest.Manifest) {
+	r.kept, r.m = k, m
+	r.upscalers = map[string]upscaler{}
+	for name, byPlugin := range k.Upscalers {
+		for _, plugin := range slices.Sorted(maps.Keys(byPlugin)) {
+			b := byPlugin[plugin]
+			its, err := manifest.Verify(r.key, b.Signed)
+			if err != nil {
+				continue
+			}
+			u := upscaler{sums: sums(b.Files), plugin: plugin, at: its.At, listed: !m.IsWithdrawn(pluginsDir, plugin)}
+			best, ok := r.upscalers[name]
+			if ok && (best.listed && !u.listed || best.listed == u.listed && !u.at.After(best.at)) {
+				continue
+			}
+			u.doc, _ = json.Marshal(declared(plugin, b.Files)[name])
+			r.upscalers[name] = u
+		}
+	}
 }
 
 // read takes r.mu for reading once the file is read again if it moved.
@@ -140,31 +187,45 @@ func (r *Received) read() func() {
 	return r.mu.RUnlock
 }
 
-// modelFiles groups a bundle's files by model folder, each with a model.json.
-func modelFiles(files map[string][]byte) (map[string][]string, error) {
-	out := map[string][]string{}
-	for p := range files {
+// grouped is a bundle's files, by tagger then path, and the upscalers of
+// each plugin it carries.
+type grouped struct {
+	taggers map[string]map[string][]byte
+	plugins map[string]map[string]worker.ModelFile
+}
+
+func group(files map[string][]byte) (grouped, error) {
+	g := grouped{taggers: map[string]map[string][]byte{}, plugins: map[string]map[string]worker.ModelFile{}}
+	for p, data := range files {
 		dir, rest, _ := strings.Cut(p, "/")
+		if plugin, ok := strings.CutSuffix(rest, ".json"); ok && dir == pluginsDir && nameRe.MatchString(plugin) {
+			if g.plugins[plugin] = declared(plugin, files); len(g.plugins[plugin]) == 0 {
+				return g, fmt.Errorf("%s declares no upscaler: %w", p, ErrNotModel)
+			}
+			continue
+		}
 		name, file, _ := strings.Cut(rest, "/")
-		if !slices.Contains(modelDirs, dir) || !nameRe.MatchString(name) || file == "" || path.Base(file) != file || file == "." || file == ".." {
-			return nil, fmt.Errorf("%s: %w", p, ErrNotModel)
+		if dir != taggersDir || !nameRe.MatchString(name) || file == "" || path.Base(file) != file || file == "." || file == ".." {
+			return g, fmt.Errorf("%s: %w", p, ErrNotModel)
 		}
-		model := path.Join(dir, name)
-		out[model] = append(out[model], p)
+		if g.taggers[name] == nil {
+			g.taggers[name] = map[string][]byte{}
+		}
+		g.taggers[name][p] = data
 	}
-	for model := range out {
-		if _, ok := files[path.Join(model, "model.json")]; !ok {
-			return nil, fmt.Errorf("%s has no model.json: %w", model, ErrNotModel)
+	for name, its := range g.taggers {
+		if _, ok := its[path.Join(taggersDir, name, modelFile)]; !ok {
+			return g, fmt.Errorf("%s has no %s: %w", name, modelFile, ErrNotModel)
 		}
 	}
-	return out, nil
+	return g, nil
 }
 
 // Accept takes a bundle once its signature and files check, it is at most
 // manifest.MaxAge old and not older than the newest manifest taken, and it
-// withdraws none of its models. Each model it carries, an embedded one
-// included, runs with its files from then on, in place of those it ran
-// with; the others keep theirs, whatever the manifest lists.
+// withdraws none of its taggers or plugins. Each model it carries, an
+// embedded tagger included, runs with its files from then on, in place of
+// those it ran with; the others keep theirs, whatever the manifest lists.
 func (r *Received) Accept(b manifest.Bundle) error {
 	m, err := b.Verify(r.key)
 	if err != nil {
@@ -173,13 +234,18 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	if err := m.Fresh(time.Now()); err != nil {
 		return err
 	}
-	byModel, err := modelFiles(b.Files)
+	g, err := group(b.Files)
 	if err != nil {
 		return err
 	}
-	for model := range byModel {
-		if dir, name := path.Split(model); m.IsWithdrawn(path.Clean(dir), name) {
+	for name := range g.taggers {
+		if m.IsWithdrawn(taggersDir, name) {
 			return fmt.Errorf("%s: %w", name, manifest.ErrWithdrawn)
+		}
+	}
+	for plugin := range g.plugins {
+		if m.IsWithdrawn(pluginsDir, plugin) {
+			return fmt.Errorf("%s: %w", plugin, manifest.ErrWithdrawn)
 		}
 	}
 	r.mu.Lock()
@@ -188,24 +254,28 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	if err := m.NotOlder(r.m.At); err != nil {
 		return err
 	}
-	kept := keptFile{Signed: b.Signed, Taggers: map[string]manifest.Bundle{}, Upscalers: map[string]manifest.Bundle{}}
+	kept := keptFile{Signed: b.Signed, Taggers: map[string]manifest.Bundle{}, Upscalers: map[string]map[string]manifest.Bundle{}}
 	maps.Copy(kept.Taggers, r.kept.Taggers)
-	maps.Copy(kept.Upscalers, r.kept.Upscalers)
-	for model, paths := range byModel {
-		dir, name := path.Split(model)
-		dir = path.Clean(dir)
-		held, has := embedded(name)
-		if !has {
-			held, _, has = kept.find(name)
+	for name, byPlugin := range r.kept.Upscalers {
+		kept.Upscalers[name] = maps.Clone(byPlugin)
+	}
+	for name, files := range g.taggers {
+		kept.Taggers[name] = manifest.Bundle{Signed: b.Signed, Files: files}
+		if len(kept.Upscalers[name]) > 0 {
+			return fmt.Errorf("an upscaler is named %s: %w", name, ErrNotModel)
 		}
-		if has && held != dir {
-			return fmt.Errorf("%s: %s/%s has this name: %w", model, held, name, ErrNotModel)
+	}
+	for plugin, models := range g.plugins {
+		for name := range models {
+			if _, ok := kept.Taggers[name]; ok || Embeds(name) {
+				return fmt.Errorf("a tagger is named %s: %w", name, ErrNotModel)
+			}
+			if kept.Upscalers[name] == nil {
+				kept.Upscalers[name] = map[string]manifest.Bundle{}
+			}
+			p := pluginPath(plugin)
+			kept.Upscalers[name][plugin] = manifest.Bundle{Signed: b.Signed, Files: map[string][]byte{p: b.Files[p]}}
 		}
-		files := map[string][]byte{}
-		for _, p := range paths {
-			files[p] = b.Files[p]
-		}
-		(*kept.of(dir))[name] = manifest.Bundle{Signed: b.Signed, Files: files}
 	}
 	if r.file != "" {
 		data, err := json.Marshal(kept)
@@ -219,15 +289,18 @@ func (r *Received) Accept(b manifest.Bundle) error {
 			r.size, r.mod = fi.Size(), fi.ModTime()
 		}
 	}
-	r.kept, r.m = kept, m
+	r.take(kept, m)
 	return nil
 }
 
-// File is one of a received model's registry files.
+// File is one of a received model's registry files: an upscaler has a
+// model.json alone, which says what its plugin's file declares.
 func (r *Received) File(name, file string) ([]byte, bool) {
 	defer r.read()()
-	dir, b, _ := r.kept.find(name)
-	data, ok := b.Files[path.Join(dir, name, file)]
+	if u, ok := r.upscalers[name]; ok {
+		return u.doc, file == modelFile
+	}
+	data, ok := r.kept.Taggers[name].Files[path.Join(taggersDir, name, file)]
 	return data, ok
 }
 
@@ -235,15 +308,19 @@ func (r *Received) File(name, file string) ([]byte, bool) {
 // folder installed from it keeps its stock files.
 func (r *Received) Has(name string) bool {
 	defer r.read()()
-	_, _, ok := r.kept.find(name)
-	return ok
+	_, tagger := r.kept.Taggers[name]
+	_, up := r.upscalers[name]
+	return tagger || up
 }
 
 // Sums is the sha256 of each of name's received files, by file name; nil
 // when none is kept.
 func (r *Received) Sums(name string) map[string]string {
 	defer r.read()()
-	_, b, ok := r.kept.find(name)
+	if u, ok := r.upscalers[name]; ok {
+		return u.sums
+	}
+	b, ok := r.kept.Taggers[name]
 	if !ok {
 		return nil
 	}
@@ -252,16 +329,25 @@ func (r *Received) Sums(name string) map[string]string {
 
 // Taggers are the received taggers the release does not list and the
 // newest manifest does not withdraw, by name.
-func (r *Received) Taggers() []string { return r.listed(taggerDir) }
-
-// Upscalers are the received upscalers, as Taggers are.
-func (r *Received) Upscalers() []string { return r.listed(upscalerDir) }
-
-func (r *Received) listed(dir string) []string {
+func (r *Received) Taggers() []string {
 	defer r.read()()
 	var out []string
-	for name := range *r.kept.of(dir) {
-		if !Embeds(name) && !r.m.IsWithdrawn(dir, name) {
+	for name := range r.kept.Taggers {
+		if !Embeds(name) && !r.m.IsWithdrawn(taggersDir, name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Upscalers are the received upscalers a plugin the newest manifest does
+// not withdraw declares, by name.
+func (r *Received) Upscalers() []string {
+	defer r.read()()
+	var out []string
+	for name, u := range r.upscalers {
+		if u.listed {
 			out = append(out, name)
 		}
 	}

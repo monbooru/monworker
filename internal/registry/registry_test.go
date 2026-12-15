@@ -29,11 +29,6 @@ func TestBuiltinsAreEmbedded(t *testing.T) {
 	if want := slices.Sorted(slices.Values(registry.Taggers)); !slices.Equal(pulled, want) {
 		t.Errorf("pulled taggers %v, embedded %v", pulled, want)
 	}
-	for _, name := range registry.Upscalers {
-		if _, err := registry.File(name, "model.json"); err != nil || slices.Contains(registry.Taggers, name) {
-			t.Errorf("upscaler %s: %v, or a tagger has its name", name, err)
-		}
-	}
 	if registry.Taggers[0] != "wd-swinv2" {
 		t.Errorf("Taggers = %v, want the recommended one first", registry.Taggers)
 	}

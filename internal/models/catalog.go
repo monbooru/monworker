@@ -27,7 +27,7 @@ const (
 
 // stockFile reads one of a model's stock files, whatever its folder
 // holds: the copy received with the registry's manifest, then the embedded
-// copy for a model the catalog ships, else the folder's.
+// copy for a tagger the catalog ships, else the folder's.
 func stockFile(modelsDir, name, file string) ([]byte, string, error) {
 	if registry.Kept.Has(name) {
 		data, ok := registry.Kept.File(name, file)
@@ -37,7 +37,7 @@ func stockFile(modelsDir, name, file string) ([]byte, string, error) {
 		return data, "received " + name, nil
 	}
 	if registry.Embeds(name) {
-		data, err := registry.File(name, file)
+		data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, file))
 		return data, "embedded " + name, err
 	}
 	p := filepath.Join(modelsDir, name, file)
@@ -84,8 +84,8 @@ func Listed(name string) (worker.CatalogEntry, bool) {
 }
 
 // Catalog lists the models the worker knows how to fetch: the embedded
-// ones, those received with the registry's manifest, then any folder
-// carrying a model.json. Each entry's Command fetches what its folder
+// taggers, the models received with the registry's manifest, then any
+// folder carrying a model.json. Each entry's Command fetches what its folder
 // still misses.
 func Catalog(modelsDir string) []worker.CatalogEntry {
 	var out []worker.CatalogEntry
@@ -93,7 +93,7 @@ func Catalog(modelsDir string) []worker.CatalogEntry {
 		e.Command = missing(e, filepath.Join(modelsDir, e.Name)).hostCommand()
 		out = append(out, e)
 	}
-	for _, name := range slices.Concat(registry.Taggers, registry.Kept.Taggers(), registry.Upscalers, registry.Kept.Upscalers()) {
+	for _, name := range slices.Concat(registry.Taggers, registry.Kept.Taggers(), registry.Kept.Upscalers()) {
 		if e, ok := loadModelDoc(modelsDir, name); ok {
 			add(e)
 		}
