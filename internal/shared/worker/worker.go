@@ -82,17 +82,16 @@ const (
 	MaxSize   = 2048
 )
 
-const (
-	MaxUpscaleSide   = 8192
-	MaxUpscalePixels = 64_000_000
-	// UpscaleKept is how long a result can be read once it is made.
-	UpscaleKept = 10 * time.Minute
-)
+// MaxUpscaleSide bounds both sides of an upscaled frame, so its size to
+// 64 MP, which a 2048 px square reaches at 4x.
+const MaxUpscaleSide = 8192
 
-// UpscaleFits reports whether a frame's upscaled copy is within the limits.
+// UpscaleKept is how long a result can be read once it is made.
+const UpscaleKept = 10 * time.Minute
+
+// UpscaleFits reports whether a frame's upscaled copy is within the limit.
 func UpscaleFits(width, height, scale int) bool {
-	return width > 0 && height > 0 && scale > 0 && width <= MaxUpscaleSide/scale && height <= MaxUpscaleSide/scale &&
-		width*height*scale*scale <= MaxUpscalePixels
+	return width > 0 && height > 0 && scale > 0 && width <= MaxUpscaleSide/scale && height <= MaxUpscaleSide/scale
 }
 
 // RegistryDir is the registry's folder for the models of kind, "" for a
@@ -502,11 +501,11 @@ func ReadTag(r *http.Request) (TagRequest, [][]byte, error) {
 	return req, frames, nil
 }
 
-// ErrTooLarge is a frame whose upscaled copy would pass the limits.
-var ErrTooLarge = fmt.Errorf("the upscaled frame would pass %d px a side or %d million pixels", MaxUpscaleSide, MaxUpscalePixels/1_000_000)
+// ErrTooLarge is a frame whose upscaled copy would pass the limit.
+var ErrTooLarge = fmt.Errorf("the upscaled frame would pass %d px a side", MaxUpscaleSide)
 
 // The largest frame a call may carry is one to double.
-const maxUpscaleFrame = MaxUpscalePixels / 4
+const maxUpscaleFrame = MaxUpscaleSide / 2 * MaxUpscaleSide / 2
 
 // WriteUpscale writes an upscale call's body, frame being an 8-bit RGB PNG;
 // it returns the content type.
@@ -549,7 +548,7 @@ func ReadUpscale(r *http.Request) (UpscaleRequest, []byte, error) {
 }
 
 // DecodeUpscale returns the frame's RGB8 pixels, or ErrTooLarge before it
-// decodes one that scale takes past the limits.
+// decodes one that scale takes past the limit.
 func DecodeUpscale(frame []byte, scale int) (pix []byte, width, height int, err error) {
 	cfg, err := png.DecodeConfig(bytes.NewReader(frame))
 	if err != nil {

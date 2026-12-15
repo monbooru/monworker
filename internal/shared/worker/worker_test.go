@@ -538,7 +538,7 @@ func TestAnUpscaleCallIsRefusedBeforeItsFrameIsDecoded(t *testing.T) {
 		w, h, scale int
 		fits        bool
 	}{
-		{2048, 1953, 4, true}, {2048, 1954, 4, false}, {2049, 1, 4, false}, {4096, 3906, 2, true}, {1, 4097, 2, false}, {0, 5, 4, false}, {5, 5, 0, false},
+		{2048, 2048, 4, true}, {2049, 1, 4, false}, {1, 2049, 4, false}, {4096, 4096, 2, true}, {1, 4097, 2, false}, {0, 5, 4, false}, {5, 5, 0, false},
 	} {
 		if got := UpscaleFits(tc.w, tc.h, tc.scale); got != tc.fits {
 			t.Errorf("UpscaleFits(%d, %d, %d) = %v", tc.w, tc.h, tc.scale, got)
