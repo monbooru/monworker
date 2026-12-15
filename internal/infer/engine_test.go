@@ -15,6 +15,7 @@ import (
 
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
+	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 func TestBudgetServesInTurnAndGivesBackACancelledShare(t *testing.T) {
@@ -119,7 +120,7 @@ func TestUnloadDropsTheModelAndTheNextCallLoadsItAgain(t *testing.T) {
 	dir := modelsDir(t)
 	var f models.Folder
 	for _, c := range models.Scan(dir) {
-		if c.Err == nil {
+		if c.Err == nil && c.Kind == worker.KindTagger {
 			f = c
 			break
 		}
