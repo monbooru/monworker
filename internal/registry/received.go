@@ -49,11 +49,13 @@ type Received struct {
 
 // keptFile keeps each model's files with the manifest they came with,
 // which a newer one need not list: a tagger's by its name, an upscaler's
-// by its name, then by plugin.
+// by its name, then by plugin. Past are the model files that earlier entries
+// of a model listed and its entry does not.
 type keptFile struct {
 	manifest.Signed
 	Taggers   map[string]manifest.Bundle            `json:"taggers"`
 	Upscalers map[string]map[string]manifest.Bundle `json:"plugin_models,omitempty"`
+	Past      map[string][]string                   `json:"past_files,omitempty"`
 }
 
 // upscaler is a received one as the plugin file that came last declares it,
@@ -126,7 +128,7 @@ func (r *Received) load() {
 			return err != nil
 		})
 	}
-	r.take(k, m)
+	r.kept, r.upscalers, r.m = k, r.resolve(k, m), m
 }
 
 // checkTagger is nil when files are the tagger name's alone.
@@ -155,10 +157,9 @@ func declared(plugin string, files map[string][]byte) map[string]worker.ModelFil
 
 func pluginPath(name string) string { return pluginsDir + "/" + name + ".json" }
 
-// take makes k what is kept, m its manifest. Caller holds r.mu for writing.
-func (r *Received) take(k keptFile, m manifest.Manifest) {
-	r.kept, r.m = k, m
-	r.upscalers = map[string]upscaler{}
+// resolve reads k's upscalers under its manifest m.
+func (r *Received) resolve(k keptFile, m manifest.Manifest) map[string]upscaler {
+	out := map[string]upscaler{}
 	for name, byPlugin := range k.Upscalers {
 		for _, plugin := range slices.Sorted(maps.Keys(byPlugin)) {
 			b := byPlugin[plugin]
@@ -166,15 +167,34 @@ func (r *Received) take(k keptFile, m manifest.Manifest) {
 			if err != nil {
 				continue
 			}
-			u := r.upscalers[name]
+			u := out[name]
 			if u.doc == nil || its.At.After(u.at) {
 				u.doc, _ = json.Marshal(declared(plugin, b.Files)[name])
 				u.sums, u.at = sums(b.Files), its.At
 			}
 			u.listed = u.listed || !m.IsWithdrawn(pluginsDir, plugin)
-			r.upscalers[name] = u
+			out[name] = u
 		}
 	}
+	return out
+}
+
+// modelFiles are the files the model.json of name lists, the received one or
+// the embedded.
+func modelFiles(k keptFile, upscalers map[string]upscaler, name string) []string {
+	data := k.Taggers[name].Files[path.Join(taggersDir, name, modelFile)]
+	if u, ok := upscalers[name]; ok {
+		data = u.doc
+	} else if data == nil && Embeds(name) {
+		data, _ = FS.ReadFile(path.Join(TaggersDir, name, modelFile))
+	}
+	var doc worker.ModelFile
+	_ = json.Unmarshal(data, &doc)
+	var out []string
+	for _, f := range doc.Files {
+		out = append(out, f.Filename)
+	}
+	return out
 }
 
 // read takes r.mu for reading once the file is read again if it moved.
@@ -191,6 +211,14 @@ func (r *Received) read() func() {
 type grouped struct {
 	taggers map[string]map[string][]byte
 	plugins map[string]map[string]worker.ModelFile
+}
+
+func (g grouped) names() []string {
+	out := slices.Collect(maps.Keys(g.taggers))
+	for _, models := range g.plugins {
+		out = slices.AppendSeq(out, maps.Keys(models))
+	}
+	return out
 }
 
 func group(files map[string][]byte) (grouped, error) {
@@ -253,8 +281,9 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	if err := m.NotOlder(r.m.At); err != nil {
 		return err
 	}
-	kept := keptFile{Signed: b.Signed, Taggers: map[string]manifest.Bundle{}, Upscalers: map[string]map[string]manifest.Bundle{}}
+	kept := keptFile{Signed: b.Signed, Taggers: map[string]manifest.Bundle{}, Upscalers: map[string]map[string]manifest.Bundle{}, Past: map[string][]string{}}
 	maps.Copy(kept.Taggers, r.kept.Taggers)
+	maps.Copy(kept.Past, r.kept.Past)
 	for name, byPlugin := range r.kept.Upscalers {
 		kept.Upscalers[name] = maps.Clone(byPlugin)
 	}
@@ -276,6 +305,16 @@ func (r *Received) Accept(b manifest.Bundle) error {
 			kept.Upscalers[name][plugin] = manifest.Bundle{Signed: b.Signed, Files: map[string][]byte{p: b.Files[p]}}
 		}
 	}
+	upscalers := r.resolve(kept, m)
+	for _, name := range g.names() {
+		past := slices.Concat(kept.Past[name], modelFiles(r.kept, r.upscalers, name))
+		slices.Sort(past)
+		now := modelFiles(kept, upscalers, name)
+		past = slices.DeleteFunc(slices.Compact(past), func(f string) bool { return slices.Contains(now, f) })
+		if kept.Past[name] = past; len(past) == 0 {
+			delete(kept.Past, name)
+		}
+	}
 	if r.file != "" {
 		data, err := json.Marshal(kept)
 		if err == nil {
@@ -288,8 +327,15 @@ func (r *Received) Accept(b manifest.Bundle) error {
 			r.size, r.mod = fi.Size(), fi.ModTime()
 		}
 	}
-	r.take(kept, m)
+	r.kept, r.upscalers, r.m = kept, upscalers, m
 	return nil
+}
+
+// Past are the files an earlier entry of each model listed and its entry no
+// longer does.
+func (r *Received) Past() map[string][]string {
+	defer r.read()()
+	return maps.Clone(r.kept.Past)
 }
 
 // File is one of a received model's registry files: an upscaler has a

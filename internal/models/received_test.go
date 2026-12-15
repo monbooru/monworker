@@ -211,3 +211,24 @@ func TestAnInstalledFolderReadsTheMappingsOfItsNewerBundle(t *testing.T) {
 		t.Errorf("labels after the bundle: etag %s (was %s), mappings %+v", after.ETag, before.ETag, after.Mappings)
 	}
 }
+
+func TestOnlyAReceivedModelRunsTheFileItsEntryLists(t *testing.T) {
+	priv := useReceived(t)
+	dir := t.TempDir()
+	doc := []byte(`{"version":1,"files":[{"filename":"new.onnx"},{"filename":"new.csv"}]}`)
+	for _, name := range []string{"sent", "own"} {
+		d := filepath.Join(dir, name)
+		mustMkdirAll(t, d, 0o755)
+		for _, file := range []string{"model.onnx", "new.onnx", "tags.csv", "new.csv"} {
+			mustWriteFile(t, filepath.Join(d, file), []byte("id,name,category\n"), 0o644)
+		}
+		mustWriteFile(t, filepath.Join(d, "model.json"), doc, 0o644)
+	}
+	receiveFiles(t, priv, time.Now().UTC().Truncate(time.Second), "sent", map[string][]byte{"model.json": doc})
+	if f := Open(dir, "sent"); f.ModelFile != "new.onnx" || f.LabelFile != "new.csv" {
+		t.Errorf("the received one runs %s with %s", f.ModelFile, f.LabelFile)
+	}
+	if f := Open(dir, "own"); f.ModelFile != "model.onnx" || f.LabelFile != "tags.csv" {
+		t.Errorf("the operator's own runs %s with %s", f.ModelFile, f.LabelFile)
+	}
+}

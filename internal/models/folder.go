@@ -104,8 +104,13 @@ func Open(dir, name string) Folder {
 		f.Err = err
 		return f
 	}
-	f.Kind, f.Scale = KindOf(dir, name)
+	doc := modelDoc(dir, name)
+	f.Kind, f.Scale = doc.Kind, doc.Scale
 	f.ModelFile, f.LabelFile = resolveFiles(f.Dir)
+	if registry.Kept.Has(name) {
+		f.ModelFile = cmp.Or(listedFile(f.Dir, doc.Files, isWeights), f.ModelFile)
+		f.LabelFile = cmp.Or(listedFile(f.Dir, doc.Files, isLabels), f.LabelFile)
+	}
 	if f.Kind != worker.KindTagger {
 		f.LabelFile = ""
 		f.Profile, f.Err = f.openUpscaler(dir)
@@ -157,6 +162,28 @@ func resolveFiles(dir string) (string, string) {
 	return modelFile, tagsFile
 }
 
+// listedFile is the first of files that is of the kind is tells and in dir.
+func listedFile(dir string, files []worker.CatalogFile, is func(name string) bool) string {
+	for _, f := range files {
+		if held := heldAs(dir, f); held != "" && is(held) {
+			return held
+		}
+	}
+	return ""
+}
+
+func isWeights(name string) bool { return strings.EqualFold(filepath.Ext(name), ".onnx") }
+
+func isLabels(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".csv", ".txt":
+		return true
+	case ".json":
+		return !isSidecar(name)
+	}
+	return false
+}
+
 func isSidecar(name string) bool {
 	switch name {
 	case "tagger.json", "dispatch.json", modelManifest, stockProfile, stockDispatch:
@@ -174,16 +201,11 @@ func listFiles(dir string) (onnx, labels []string) {
 		if e.IsDir() {
 			continue
 		}
-		n := e.Name()
-		switch strings.ToLower(filepath.Ext(n)) {
-		case ".onnx":
+		switch n := e.Name(); {
+		case isWeights(n):
 			onnx = append(onnx, n)
-		case ".csv", ".txt":
+		case isLabels(n):
 			labels = append(labels, n)
-		case ".json":
-			if !isSidecar(n) {
-				labels = append(labels, n)
-			}
 		}
 	}
 	return onnx, labels

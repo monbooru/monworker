@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -162,7 +163,35 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 	}
 	s.digests.Note(path, sum)
 	logx.Infof("models: received %s/%s", name, file)
+	s.dropReplaced(name)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// dropReplaced removes from the folder of name, unloaded and held by the
+// caller, the files its entry listed before and no longer does.
+func (s *Server) dropReplaced(name string) {
+	for _, path := range s.digests.Replaced(s.cfg.Models, name) {
+		if err := os.Remove(path); err != nil {
+			logx.Warnf("models: %v", err)
+			continue
+		}
+		logx.Infof("models: removed %s, which the registry no longer lists", path)
+	}
+}
+
+// dropAllReplaced does so for every model no call holds.
+func (s *Server) dropAllReplaced(ctx context.Context) {
+	for name := range registry.Kept.Past() {
+		if len(s.digests.Replaced(s.cfg.Models, name)) == 0 || !s.use.change(name) {
+			continue
+		}
+		if err := s.backend.Unload(ctx, name); err != nil {
+			logx.Warnf("models: unload %s: %v", name, err)
+		} else {
+			s.dropReplaced(name)
+		}
+		s.use.changed(name)
+	}
 }
 
 const maxBundle = 4 << 20
@@ -193,6 +222,7 @@ func (s *Server) putRegistry(w http.ResponseWriter, r *http.Request) {
 		} else {
 			logx.Infof("registry: took the signed manifest with %s", strings.Join(slices.Sorted(maps.Keys(b.Files)), ", "))
 		}
+		s.dropAllReplaced(r.Context())
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

@@ -67,11 +67,17 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 // KindOf is the kind and the scale name's model.json gives; a folder without
 // one is a tagger.
 func KindOf(modelsDir, name string) (kind string, scale int) {
+	doc := modelDoc(modelsDir, name)
+	return doc.Kind, doc.Scale
+}
+
+func modelDoc(modelsDir, name string) worker.ModelFile {
 	var doc worker.ModelFile
 	if data, _, err := stockFile(modelsDir, name, modelManifest); err == nil {
 		_ = json.Unmarshal(data, &doc)
 	}
-	return cmp.Or(doc.Kind, worker.KindTagger), doc.Scale
+	doc.Kind = cmp.Or(doc.Kind, worker.KindTagger)
+	return doc
 }
 
 // Listed returns name's entry of the catalog the worker ships, or of one
@@ -118,11 +124,22 @@ func missing(c worker.CatalogEntry, dir string) catalogEntry {
 	out := catalogEntry(c)
 	out.Files = nil
 	for _, f := range c.Files {
-		if !regularFile(filepath.Join(dir, f.Filename)) && !regularFile(filepath.Join(dir, downloadName(f.URL))) {
+		if heldAs(dir, f) == "" {
 			out.Files = append(out.Files, f)
 		}
 	}
 	return out
+}
+
+// heldAs is the name dir holds f under, its own or that of its address; empty
+// when dir has neither.
+func heldAs(dir string, f worker.CatalogFile) string {
+	for _, name := range []string{f.Filename, downloadName(f.URL)} {
+		if regularFile(filepath.Join(dir, name)) {
+			return name
+		}
+	}
+	return ""
 }
 
 func downloadName(raw string) string {

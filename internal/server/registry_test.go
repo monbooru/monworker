@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/monbooru/monworker/internal/onnxtest"
 	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/manifest"
 	"github.com/monbooru/monworker/internal/shared/worker"
@@ -301,5 +303,90 @@ func TestABundleUpdatesAnEmbeddedTagger(t *testing.T) {
 	}
 	if got := registryOf(t, c, "wd-swinv2"); !reflect.DeepEqual(got, sums(files)) {
 		t.Errorf("wd-swinv2's registry = %v, want the bundle's %v", got, sums(files))
+	}
+}
+
+func serveReceived(t *testing.T) (*worker.Client, ed25519.PrivateKey, string) {
+	t.Helper()
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	was := registry.Kept
+	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
+	t.Cleanup(func() { registry.Kept = was })
+	c, _, dir := newWorkerWith(t, &fakeBackend{}, func(s *Server) {
+		s.free = func(string) (int64, error) { return 1 << 40, nil }
+	})
+	return c, priv, dir
+}
+
+func declared(files ...string) string {
+	var list []string
+	for i := 0; i < len(files); i += 2 {
+		list = append(list, fmt.Sprintf(`{"url":"https://example.org/resolve/%s","filename":%q,"size":%d,"sha256":%q}`, files[i], files[i], len(files[i+1]), sha(files[i+1])))
+	}
+	return `{"format":2,"models":[{"name":"sent-x4","kind":"upscaler","scale":4,"description":"sent","files":[` + strings.Join(list, ",") + `]}]}`
+}
+
+func TestAModelWhoseFileIsRenamedRunsTheNewOneAndLosesTheOld(t *testing.T) {
+	c, priv, dir := serveReceived(t)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	v := func(n int) string { return string(onnxtest.Upscaler(4, int64(80+8*n))) }
+	pass := func(files ...string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		if err := c.PutRegistry(context.Background(), signBundle(t, priv, at, map[string]string{"plugins/viewer.json": declared(files...)})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sendFile := func(name, body string) {
+		t.Helper()
+		if err := put(c, "sent-x4", name, int64(len(body)), body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := func(when, file string, side int, folder ...string) {
+		t.Helper()
+		if m := readyModel(t, c, "sent-x4"); m.ModelFile != file || m.Input.Size != side {
+			t.Errorf("%s: runs %s at %d px, want %s at %d", when, m.ModelFile, m.Input.Size, file, side)
+		}
+		if got := filesIn(t, filepath.Join(dir, "sent-x4")); !slices.Equal(got, folder) {
+			t.Errorf("%s: the folder holds %v, want %v", when, got, folder)
+		}
+	}
+	pass("model.onnx", v(1))
+	sendFile("model.onnx", v(1))
+	mustWrite(t, filepath.Join(dir, "sent-x4", "tagger.json"), `{"version": 1, "profile": {}}`)
+	mustWrite(t, filepath.Join(dir, "sent-x4", "mine.onnx"), "kept by the operator")
+	pass("v2.onnx", v(2), "v2.onnx.data", "weights")
+	runs("before the new files", "model.onnx", 88, "mine.onnx", "model.onnx", "tagger.json")
+	sendFile("v2.onnx", v(2))
+	runs("with one of the two", "v2.onnx", 96, "mine.onnx", "model.onnx", "tagger.json", "v2.onnx")
+	sendFile("v2.onnx.data", "weights")
+	runs("with both", "v2.onnx", 96, "mine.onnx", "tagger.json", "v2.onnx", "v2.onnx.data")
+	pass("v3.onnx", v(3))
+	pass("v4.onnx", v(4))
+	sendFile("v4.onnx", v(4))
+	runs("a version never sent between", "v4.onnx", 112, "mine.onnx", "tagger.json", "v4.onnx")
+}
+
+func TestAnOlderFileGoesOnceItsEntryNeedsNoOther(t *testing.T) {
+	c, priv, dir := serveReceived(t)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	model := string(onnxtest.Upscaler(4, 88))
+	pass := func(files ...string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		if err := c.PutRegistry(context.Background(), signBundle(t, priv, at, map[string]string{"plugins/viewer.json": declared(files...)})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass("model.onnx", model, "model.onnx.data", "weights")
+	for name, body := range map[string]string{"model.onnx": model, "model.onnx.data": "weights"} {
+		if err := put(c, "sent-x4", name, int64(len(body)), body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass("model.onnx", model)
+	if got := filesIn(t, filepath.Join(dir, "sent-x4")); !slices.Equal(got, []string{"model.onnx"}) {
+		t.Errorf("the folder holds %v", got)
 	}
 }

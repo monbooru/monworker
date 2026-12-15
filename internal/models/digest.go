@@ -5,9 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/fsx"
 	"github.com/monbooru/monworker/internal/shared/logx"
 )
@@ -59,12 +62,12 @@ func (d *Digests) Of(f Folder) string {
 		if err != nil {
 			return ""
 		}
-		s, ok := d.sums[p]
-		if !ok || s.Size != fi.Size() || !s.ModTime.Equal(fi.ModTime()) {
+		sum := d.known(p, fi)
+		if sum == "" {
 			stale = append(stale, p)
 			continue
 		}
-		sums = append(sums, s.Sum)
+		sums = append(sums, sum)
 	}
 	if len(stale) > 0 {
 		if !d.busy[f.Dir] {
@@ -80,6 +83,44 @@ func (d *Digests) Of(f Folder) string {
 	profile, _ := json.Marshal(f.Profile)
 	h.Write(profile)
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// known is the sum kept of the file fi describes at path, empty when it was
+// not read as it is now. Caller holds d.mu.
+func (d *Digests) known(path string, fi os.FileInfo) string {
+	if s, ok := d.sums[path]; ok && s.Size == fi.Size() && s.ModTime.Equal(fi.ModTime()) {
+		return s.Sum
+	}
+	return ""
+}
+
+// Replaced are the files in name's folder that only earlier entries of the
+// model list; none until every file of its entry is there with its sha256.
+func (d *Digests) Replaced(modelsDir, name string) []string {
+	past := registry.Kept.Past()[name]
+	if len(past) == 0 {
+		return nil
+	}
+	dir := filepath.Join(modelsDir, name)
+	// In lower case: a file renamed by its case alone may be the same one.
+	used := map[string]bool{}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, f := range modelDoc(modelsDir, name).Files {
+		held := heldAs(dir, f)
+		fi, err := os.Stat(filepath.Join(dir, held))
+		if held == "" || err != nil || f.SHA256 == "" || d.known(filepath.Join(dir, held), fi) != f.SHA256 {
+			return nil
+		}
+		used[strings.ToLower(held)] = true
+	}
+	var out []string
+	for _, file := range past {
+		if !used[strings.ToLower(file)] && regularFile(filepath.Join(dir, file)) {
+			out = append(out, filepath.Join(dir, file))
+		}
+	}
+	return out
 }
 
 // Note keeps the sum of a file just written, so it is not read again.
