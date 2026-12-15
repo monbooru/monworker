@@ -33,8 +33,8 @@ func TestAnUpscalerNeedsNoLabelFile(t *testing.T) {
 	dir := t.TempDir()
 	f := installUpscaler(t, dir, "up", x4, onnxtest.Upscaler(4, 0), nil)
 	m := f.Describe(dir, "d1")
-	want := `{"name":"up","kind":"upscaler","scale":4,"digest":"d1","model_file":"model.onnx","input":{"size":576,"fill":[0,0,0]},"labels":0,` +
-		`"profile":{"input_size":576,"layout":"nchw","channels":"rgb","normalize":"div255"},"ready":true}`
+	want := `{"name":"up","kind":"upscaler","scale":4,"digest":"d1","model_file":"model.onnx","input":{"size":576,"fill":[255,255,255]},"labels":0,` +
+		`"profile":{"input_size":576,"layout":"nchw","channels":"rgb","normalize":"div255","fill_color":[255,255,255]},"ready":true}`
 	if got, _ := json.Marshal(m); string(got) != want {
 		t.Errorf("model:\n got %s\nwant %s", got, want)
 	}
@@ -77,6 +77,24 @@ func TestAnUpscalersTileIsTheModelsElseTheProfiles(t *testing.T) {
 		side, err := f.InputSide()
 		if side != tc.want || (err != nil) != (tc.want == 0) {
 			t.Errorf("%s: %d, %v, want %d", tc.name, side, err, tc.want)
+		}
+	}
+}
+
+func TestAnUpscalersFillIsWhiteUnlessItsProfileSaysOtherwise(t *testing.T) {
+	dir := t.TempDir()
+	black := `{"version": 1, "profile": {"fill_color": [0, 0, 0]}}`
+	for _, tc := range []struct {
+		name   string
+		others map[string]string
+		want   [3]uint8
+	}{
+		{"bare", nil, [3]uint8{255, 255, 255}},
+		{"stock", map[string]string{"profile_default.json": black}, [3]uint8{}},
+		{"own", map[string]string{"tagger.json": black}, [3]uint8{}},
+	} {
+		if m := installUpscaler(t, dir, tc.name, x4, onnxtest.Upscaler(4, 0), tc.others).Describe(dir, "d"); m.Input.Fill != tc.want || !m.Ready {
+			t.Errorf("%s: fill %v, ready %v, want %v", tc.name, m.Input.Fill, m.Ready, tc.want)
 		}
 	}
 }

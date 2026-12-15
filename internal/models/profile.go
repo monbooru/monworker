@@ -130,7 +130,7 @@ func (p *Profile) layer(modelPath string) {
 const TilePad = 32
 
 func resolveUpscaler(modelPath, name string) (Profile, error) {
-	p := Profile{Name: name, InputSize: 512 + 2*TilePad, Layout: "nchw", Channels: "rgb", Normalize: "div255"}
+	p := Profile{Name: name, InputSize: 512 + 2*TilePad, Layout: "nchw", Channels: "rgb", Normalize: "div255", FillColor: &[3]uint8{0xff, 0xff, 0xff}}
 	p.layer(modelPath)
 	return p, p.checkAxes(
 		axisValue{"layout", p.Layout, []string{"nhwc", "nchw"}},

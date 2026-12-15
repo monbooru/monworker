@@ -324,18 +324,16 @@ func (f Folder) Describe(modelsDir, digest string) worker.Model {
 		m.Reason = err.Error()
 		return m
 	}
-	input := worker.Input{Size: size}
 	if f.Kind == worker.KindTagger {
 		labels, err := f.Labels(modelsDir)
 		if err != nil {
 			m.Reason = err.Error()
 			return m
 		}
-		input.Fill = Fill(f.Profile)
 		m.Labels = len(labels.Labels)
 		m.LabelsETag = labels.ETag
 	}
-	m.Input = input
+	m.Input = worker.Input{Size: size, Fill: Fill(f.Profile)}
 	m.Profile, _ = json.Marshal(f.Profile)
 	m.Sidecar = SidecarProfileFields(modelsDir, f.Name)
 	m.Digest = digest
