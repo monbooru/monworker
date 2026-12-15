@@ -319,9 +319,12 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	}
 	for name, files := range g.taggers {
 		kept.Taggers[name] = manifest.Bundle{Signed: b.Signed, Files: files}
-		if len(kept.Upscalers[name]) > 0 {
-			return fmt.Errorf("an upscaler is named %s: %w", name, ErrNotModel)
+		for plugin := range kept.Upscalers[name] {
+			if !m.IsWithdrawn(pluginsDir, plugin) {
+				return fmt.Errorf("an upscaler is named %s: %w", name, ErrNotModel)
+			}
 		}
+		delete(kept.Upscalers, name)
 	}
 	for plugin, models := range g.plugins {
 		for name := range models {

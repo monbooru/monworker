@@ -424,3 +424,29 @@ func TestAFileOutsideItsFolderIsRefused(t *testing.T) {
 		t.Error("a model of a refused bundle is kept")
 	}
 }
+
+func TestATaggerTakesTheNameOfAWithdrawnUpscaler(t *testing.T) {
+	s := newSigner(t)
+	file := filepath.Join(t.TempDir(), "r.json")
+	r := registry.NewReceived(file, s.pub)
+	accept := func(hour int, files map[string]string, gone ...string) error {
+		return r.Accept(s.sign(t, day.Add(time.Duration(hour)*time.Hour), files, nil, withdrawn(gone...)...))
+	}
+	for plugin, hour := range map[string]int{"a": 0, "b": 0} {
+		if err := accept(hour, map[string]string{"plugins/" + plugin + ".json": declares(4, "up")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tagger := map[string]string{"taggers/up/model.json": `{"version":1}`}
+	if err := accept(1, tagger, "a"); !errors.Is(err, registry.ErrNotModel) {
+		t.Errorf("while a plugin that declares it stands: %v", err)
+	}
+	if err := accept(2, tagger, "a", "b"); err != nil {
+		t.Errorf("once both are withdrawn: %v", err)
+	}
+	for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
+		if data, _ := got.File("up", "model.json"); !slices.Equal(got.Taggers(), []string{"up"}) || len(got.Upscalers()) != 0 || string(data) != `{"version":1}` {
+			t.Errorf("taggers %v, upscalers %v, model.json %s", got.Taggers(), got.Upscalers(), data)
+		}
+	}
+}
