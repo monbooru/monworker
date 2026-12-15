@@ -57,11 +57,10 @@ type keptFile struct {
 }
 
 // upscaler is a received one as the plugin file that came last declares it,
-// one the registry did not withdraw first.
+// listed while a plugin that declares it is not withdrawn.
 type upscaler struct {
 	doc    []byte
 	sums   map[string]string
-	plugin string
 	at     time.Time
 	listed bool
 }
@@ -167,12 +166,12 @@ func (r *Received) take(k keptFile, m manifest.Manifest) {
 			if err != nil {
 				continue
 			}
-			u := upscaler{sums: sums(b.Files), plugin: plugin, at: its.At, listed: !m.IsWithdrawn(pluginsDir, plugin)}
-			best, ok := r.upscalers[name]
-			if ok && (best.listed && !u.listed || best.listed == u.listed && !u.at.After(best.at)) {
-				continue
+			u := r.upscalers[name]
+			if u.doc == nil || its.At.After(u.at) {
+				u.doc, _ = json.Marshal(declared(plugin, b.Files)[name])
+				u.sums, u.at = sums(b.Files), its.At
 			}
-			u.doc, _ = json.Marshal(declared(plugin, b.Files)[name])
+			u.listed = u.listed || !m.IsWithdrawn(pluginsDir, plugin)
 			r.upscalers[name] = u
 		}
 	}

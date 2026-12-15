@@ -388,7 +388,7 @@ func TestAModelTwoPluginsDeclareGoesWithTheLastOfThem(t *testing.T) {
 	accept(2, map[string]string{"plugins/z.json": declares(2, "up")})
 	check("the older plugin's newer file", 2, true)
 	accept(3, nil, "z")
-	check("one of the two withdrawn", 4, true)
+	check("one of the two withdrawn", 2, true)
 	accept(4, nil, "z", "a")
 	check("both withdrawn", 2, false)
 }
