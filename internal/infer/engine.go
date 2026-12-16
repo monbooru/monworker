@@ -406,10 +406,8 @@ func (e *Engine) Status() ipc.Status {
 	}
 }
 
-// tagger.parallel is sized for the catalog's 448 px inputs. Activations
-// grow with the input's pixel count, so a larger input runs fewer calls:
-// on CPU the intra-op threads already fill the cores, and on a GPU every
-// call's working set shares the device's memory.
+// The -parallel setting is for 448 px inputs. A call's memory grows with its
+// pixels, so a larger input runs fewer at once.
 func sessionWorkers(provider string, parallel, inputSize int) int {
 	const refSize = 448
 	if provider == "directml" {

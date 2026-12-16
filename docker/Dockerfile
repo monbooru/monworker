@@ -1,4 +1,4 @@
-FROM golang:1.27.4-trixie AS build
+FROM golang:1.27.5-trixie AS build
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./

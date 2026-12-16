@@ -123,6 +123,17 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Fetch ONNX Runtime
+        env:
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          set -a
+          . ./packaging/pins.env
+          set +a
+          ./packaging/fetch-tools.sh
+          echo "ORT_LIB_PATH=$PWD/tools/libonnxruntime.so" >> "$GITHUB_ENV"
+
       - name: Test
         run: go test -race -timeout 30m ./...
 
