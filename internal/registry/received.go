@@ -20,9 +20,7 @@ import (
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
-// ErrNotModel is a bundle carrying a file that is neither under
-// taggers/NAME/ nor a plugins/NAME.json declaring an upscaler, a tagger
-// without its model.json, or a model whose name one of the other kind has.
+// ErrNotModel is a signed bundle whose files make no model this worker takes.
 var ErrNotModel = errors.New("not a tagger's registry files, nor a plugin's that declares an upscaler")
 
 const (
@@ -31,7 +29,6 @@ const (
 	modelFile  = "model.json"
 )
 
-// ModelVersion is the version of model.json this worker reads.
 const ModelVersion = 1
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -50,10 +47,8 @@ type Received struct {
 	mod       time.Time
 }
 
-// keptFile keeps each model's files with the manifest they came with,
-// which a newer one need not list: a tagger's by its name, an upscaler's
-// by its name, then by plugin. Past are the model files that earlier entries
-// of a model listed and its entry does not.
+// keptFile keeps each model's files with the manifest they came with, which a
+// newer one need not list. Upscalers is by model, then by plugin.
 type keptFile struct {
 	manifest.Signed
 	Taggers   map[string]manifest.Bundle            `json:"taggers"`
@@ -148,7 +143,6 @@ func checkTagger(name string, files map[string][]byte) error {
 	return err
 }
 
-// declared are the upscalers the plugin's file declares, by name.
 func declared(plugin string, files map[string][]byte) map[string]worker.ModelFile {
 	models, err := worker.PluginModels(files[pluginPath(plugin)])
 	if err != nil {
@@ -180,7 +174,6 @@ func PlainName(name string) bool {
 
 func pluginPath(name string) string { return pluginsDir + "/" + name + ".json" }
 
-// resolve reads k's upscalers under its manifest m.
 func (r *Received) resolve(k keptFile, m manifest.Manifest) map[string]upscaler {
 	out := map[string]upscaler{}
 	for name, byPlugin := range k.Upscalers {
@@ -206,8 +199,6 @@ func (r *Received) resolve(k keptFile, m manifest.Manifest) map[string]upscaler 
 	return out
 }
 
-// modelFiles are the files the model.json of name lists, the received one or
-// the embedded.
 func modelFiles(k keptFile, upscalers map[string]upscaler, name string) []string {
 	data := k.Taggers[name].Files[path.Join(taggersDir, name, modelFile)]
 	if u, ok := upscalers[name]; ok {
@@ -288,7 +279,6 @@ func group(files map[string][]byte) (grouped, error) {
 	return g, nil
 }
 
-// UpscalersIn are the upscalers the plugins' files among files declare.
 func UpscalersIn(files map[string][]byte) []string {
 	g, _ := group(files)
 	var out []string
@@ -298,11 +288,9 @@ func UpscalersIn(files map[string][]byte) []string {
 	return out
 }
 
-// Accept takes a bundle once its signature and files check, it is at most
-// manifest.MaxAge old and not older than the newest manifest taken, and it
-// withdraws none of its taggers or plugins. Each model it carries, an
-// embedded tagger included, runs with its files from then on, in place of
-// those it ran with; the others keep theirs, whatever the manifest lists.
+// Accept refuses a bundle older than the newest manifest taken. Each model it
+// carries, an embedded tagger included, runs with its files from then on; the
+// others keep theirs, whatever the manifest lists.
 func (r *Received) Accept(b manifest.Bundle) error {
 	m, err := b.Verify(r.key)
 	if err != nil {
@@ -368,17 +356,15 @@ func (r *Received) Accept(b manifest.Bundle) error {
 			delete(kept.Past, name)
 		}
 	}
-	if r.file != "" {
-		data, err := json.Marshal(kept)
-		if err == nil {
-			err = fsx.WriteFile(r.file, data)
-		}
-		if err != nil {
-			return fmt.Errorf("keep the registry's files: %w", err)
-		}
-		if fi, err := os.Stat(r.file); err == nil {
-			r.size, r.mod = fi.Size(), fi.ModTime()
-		}
+	data, err := json.Marshal(kept)
+	if err == nil {
+		err = fsx.WriteFile(r.file, data)
+	}
+	if err != nil {
+		return fmt.Errorf("keep the registry's files: %w", err)
+	}
+	if fi, err := os.Stat(r.file); err == nil {
+		r.size, r.mod = fi.Size(), fi.ModTime()
 	}
 	r.kept, r.upscalers, r.m = kept, upscalers, m
 	return nil

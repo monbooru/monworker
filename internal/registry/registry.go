@@ -19,7 +19,6 @@ var order = []string{"wd-swinv2", "animetimm-eva02", "joytag", "pixai-v1", "wd-e
 // Taggers are the embedded taggers: those of order first, the others by name.
 var Taggers = taggers()
 
-// Embeds reports whether the release ships the tagger name.
 func Embeds(name string) bool { return slices.Contains(Taggers, name) }
 
 func taggers() []string {
@@ -48,15 +47,12 @@ func Sums(name string) map[string]string {
 	if !Embeds(name) {
 		return nil
 	}
-	entries, err := fs.ReadDir(FS, path.Join(TaggersDir, name))
-	if err != nil {
-		return nil
-	}
+	entries, _ := fs.ReadDir(FS, path.Join(TaggersDir, name))
 	files := map[string][]byte{}
 	for _, e := range entries {
 		p := path.Join(TaggersDir, name, e.Name())
-		if data, err := FS.ReadFile(p); err == nil && !e.IsDir() {
-			files[p] = data
+		if !e.IsDir() {
+			files[p], _ = FS.ReadFile(p)
 		}
 	}
 	return sums(files)

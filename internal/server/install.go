@@ -181,7 +181,7 @@ func (s *Server) dropReplaced(name string) {
 	}
 }
 
-// dropAllReplaced does so for every model no call holds.
+// A model a call holds is skipped.
 func (s *Server) dropAllReplaced(ctx context.Context) {
 	for name := range registry.Kept.Past() {
 		if len(s.digests.Replaced(s.cfg.Models, name)) == 0 || !s.use.change(name) {

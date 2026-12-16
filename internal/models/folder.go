@@ -65,7 +65,6 @@ func Scan(dir string) []Folder {
 // written: a dot, the file's name, a dot and os.CreateTemp's digits.
 var receiveTempRe = regexp.MustCompile(`^\.[^.].*\.[0-9]{1,10}$`)
 
-// Sweep runs SweepFolder in every model folder of modelsDir.
 func Sweep(modelsDir string) {
 	entries, err := os.ReadDir(modelsDir)
 	if err != nil {
@@ -172,7 +171,6 @@ func resolveFiles(dir string) (string, string) {
 	return modelFile, tagsFile
 }
 
-// listedFile is the first of files that is of the kind is tells and in dir.
 func listedFile(dir string, files []worker.CatalogFile, is func(name string) bool) string {
 	for _, f := range files {
 		if held := heldAs(dir, f); held != "" && is(held) {
@@ -330,7 +328,7 @@ func etagOf(l worker.Labels) string {
 	return `"` + hex.EncodeToString(h.Sum(nil)[:12]) + `"`
 }
 
-// Describe takes what Digests.Of gives for f.
+// unread is why f's files cannot be read; an empty digest is one being read.
 func (f Folder) Describe(modelsDir, digest string, unread error) worker.Model {
 	m := worker.Model{Name: f.Name, Kind: cmp.Or(f.Kind, worker.KindTagger), Scale: f.Scale, ModelFile: f.ModelFile, LabelFile: f.LabelFile}
 	if f.Err != nil {

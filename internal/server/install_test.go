@@ -153,16 +153,6 @@ func TestPutUnloadsTheModelThenKeepsTheWholeFile(t *testing.T) {
 	}
 }
 
-func waitFor(t *testing.T, what string, ok func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if ok() {
-			return
-		}
-	}
-	t.Fatalf("timed out waiting for %s", what)
-}
-
 func TestACutLeavesNoFileInPlace(t *testing.T) {
 	c, dir := installer(t, &fakeBackend{}, 1<<40)
 	u, _ := url.Parse(c.BaseURL)
@@ -172,9 +162,9 @@ func TestACutLeavesNoFileInPlace(t *testing.T) {
 	}
 	fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Length: %d\r\n\r\n%s",
 		worker.PathModelFile("fresh", "model.onnx"), u.Host, c.Token, len(newWeights), newWeights[:4])
-	waitFor(t, "the part to be written", func() bool { return len(filesIn(t, filepath.Join(dir, "fresh"))) == 1 })
+	until(t, "the part to be written", func() bool { return len(filesIn(t, filepath.Join(dir, "fresh"))) == 1 })
 	_ = conn.Close()
-	waitFor(t, "the part to be removed", func() bool { return filesIn(t, filepath.Join(dir, "fresh")) == nil })
+	until(t, "the part to be removed", func() bool { return filesIn(t, filepath.Join(dir, "fresh")) == nil })
 }
 
 func TestAReceiveRemovesTheTemporaryFilesAStoppedWorkerLeft(t *testing.T) {
@@ -204,7 +194,7 @@ func TestPutAndDeleteWaitForTheTagCallOnTheModel(t *testing.T) {
 		_, err := c.Tag(context.Background(), worker.TagRequest{Models: []string{"wd"}, Frames: worker.FrameSpec{Size: 8}}, frames(1))
 		tagged <- err
 	}()
-	waitFor(t, "the tag call to run", func() bool {
+	until(t, "the tag call to run", func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		return len(b.calls) == 1
@@ -249,7 +239,7 @@ func TestATagCallOnAModelBeingReceivedIsRefused(t *testing.T) {
 	sent := make(chan error, 1)
 	go func() { sent <- c.PutModelFile(context.Background(), "wd", "model.onnx", int64(len(newWeights)), pr) }()
 	_, _ = pw.Write([]byte(newWeights[:4]))
-	waitFor(t, "the part to be written", func() bool { return len(filesIn(t, filepath.Join(dir, "wd"))) == 4 })
+	until(t, "the part to be written", func() bool { return len(filesIn(t, filepath.Join(dir, "wd"))) == 4 })
 	_, err := c.Tag(context.Background(), worker.TagRequest{Models: []string{"wd"}, Frames: worker.FrameSpec{Size: 8}}, frames(1))
 	if status, code := statusOf(err); status != http.StatusConflict || code != worker.CodeNotReady {
 		t.Errorf("a tag call during the put: %d %s", status, code)

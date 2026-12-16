@@ -21,11 +21,10 @@ import (
 // modification time moves, and the sums are kept in a file, so a
 // multi-GB model is read once.
 type Digests struct {
-	mu   sync.Mutex
-	path string
-	sums map[string]fileSum
-	busy map[string]bool
-	// failed is why the last read of a folder's files ended, by folder.
+	mu     sync.Mutex
+	path   string
+	sums   map[string]fileSum
+	busy   map[string]bool
 	failed map[string]error
 }
 
@@ -89,8 +88,7 @@ func (d *Digests) Of(f Folder) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// known is the sum kept of the file fi describes at path, empty when it was
-// not read as it is now. Caller holds d.mu.
+// known is empty when the file changed since it was read. Caller holds d.mu.
 func (d *Digests) known(path string, fi os.FileInfo) string {
 	if s, ok := d.sums[path]; ok && s.Size == fi.Size() && s.ModTime.Equal(fi.ModTime()) {
 		return s.Sum

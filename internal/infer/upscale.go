@@ -31,7 +31,6 @@ func (e *Engine) Upscale(ctx context.Context, req ipc.UpscaleRequest) (ipc.Upsca
 	return ipc.UpscaleResponse{Pix: pix}, nil
 }
 
-// readPicture is buildTensor backwards, for a side x side output.
 func readPicture(shape ort.Shape, data []float32, side int, profile models.Profile) ([]byte, error) {
 	want := ort.NewShape(1, 3, int64(side), int64(side))
 	pixel, channel := 1, side*side

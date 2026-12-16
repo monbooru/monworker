@@ -373,7 +373,7 @@ func TestAClientThatLeavesIsNoticedWhenItsLastBytesCameApart(t *testing.T) {
 	_, _ = conn.Write(body.Bytes()[:body.Len()-2])
 	time.Sleep(50 * time.Millisecond)
 	_, _ = conn.Write(body.Bytes()[body.Len()-2:])
-	waitFor(t, "the call to start", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.calls) == 1 })
+	until(t, "the call to start", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.calls) == 1 })
 	_ = conn.Close()
-	waitFor(t, "the call to stop", func() bool { s.queue.mu.Lock(); defer s.queue.mu.Unlock(); return s.queue.free == 2 })
+	until(t, "the call to stop", func() bool { s.queue.mu.Lock(); defer s.queue.mu.Unlock(); return s.queue.free == 2 })
 }

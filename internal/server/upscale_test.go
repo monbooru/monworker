@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"image"
@@ -22,7 +20,6 @@ import (
 	"github.com/monbooru/monworker/internal/infer"
 	"github.com/monbooru/monworker/internal/models"
 	"github.com/monbooru/monworker/internal/onnxtest"
-	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
@@ -388,13 +385,7 @@ func TestAnUpscaleThatCannotKeepItsResultRunsNoTile(t *testing.T) {
 }
 
 func TestAnUpscalerInstallsThroughTheReceiveRouteAndRuns(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	was := registry.Kept
-	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
-	t.Cleanup(func() { registry.Kept = was })
-	c, _, _ := newWorkerWith(t, &fakeBackend{}, func(s *Server) {
-		s.free = func(string) (int64, error) { return 1 << 40, nil }
-	})
+	c, priv, _ := serveReceived(t)
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Second)
 	model := string(onnxtest.Upscaler(4, 0))
@@ -470,7 +461,6 @@ func TestTheSeamsOfARealUpscaleDoNotShow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		until(t, name+" is done", func() bool { p := progress(t, c, job.ID); return p.Done == p.Total || p.Error != "" })
 		out = append(out, resultOf(t, c, job.ID))
 	}
 	if out[0].Bounds() != image.Rect(0, 0, 800, 560) || out[1].Bounds() != out[0].Bounds() {

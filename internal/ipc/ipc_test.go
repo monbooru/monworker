@@ -262,7 +262,7 @@ func TestStatusWhileBusyKeepsTheSnapshotWhenTheChildIsSilent(t *testing.T) {
 }
 
 func TestUnloadNamesTheModelToTheChild(t *testing.T) {
-	h := fakeHandler{started: make(chan struct{}), unloaded: make(chan string, 1)}
+	h := fakeHandler{unloaded: make(chan string, 1)}
 	c := &Child{cmd: &exec.Cmd{}, conn: served(t, h)}
 	if err := c.Unload(context.Background(), "wd"); err != nil {
 		t.Fatal(err)

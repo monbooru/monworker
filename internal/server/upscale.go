@@ -48,7 +48,6 @@ func newUpscales(dir string) *upscales {
 
 func (u *upscales) path(id string) string { return filepath.Join(u.dir, id+".png") }
 
-// of returns the progress of the job id that token started.
 func (u *upscales) of(id, token string) (worker.UpscaleProgress, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -67,8 +66,6 @@ func (u *upscales) step(id string, done int) {
 	}
 }
 
-// finish ends the job with its result written, or with err, and forgets it
-// once it was kept long enough.
 func (u *upscales) finish(id string, err error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -86,7 +83,6 @@ func (u *upscales) finish(id string, err error) {
 	time.AfterFunc(u.kept, func() { u.drop(id) })
 }
 
-// drop stops the job and removes its result.
 func (u *upscales) drop(id string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -168,8 +164,7 @@ func writeFrameError(w http.ResponseWriter, err error) {
 	contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
 }
 
-// upscale runs t's tiles one after the other, each a call of its own in the
-// queue, and writes the result.
+// Each tile is its own call in the queue, so a tag call can run between two.
 func (s *Server) upscale(ctx context.Context, id, model string, t tiler, interactive bool) error {
 	turn := s.upscales.batch
 	if interactive {
@@ -303,7 +298,6 @@ func (t tiler) cut(at image.Point) []byte {
 	return out
 }
 
-// paste puts the core of the upscaled tile pix in out.
 func (t tiler) paste(out *image.RGBA, at image.Point, pix []byte) error {
 	side, pad := t.side*t.scale, models.TilePad*t.scale
 	if len(pix) != 3*side*side {

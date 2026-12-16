@@ -110,7 +110,6 @@ func ResolveProfile(modelPath, taggerName, tagsFile string) (Profile, error) {
 	return merged, nil
 }
 
-// layer puts the stock profile, then the folder's own, over p.
 func (p *Profile) layer(modelPath string) error {
 	if stock, ok := parseStockProfile(modelPath, p.Name); ok {
 		mergeProfile(p, stock)
@@ -163,8 +162,8 @@ func heuristicProfile(tagsFile string) *Profile {
 	if err != nil {
 		return nil
 	}
-	p, ok, err := parseProfileDoc(data, "embedded "+name)
-	if !ok || err != nil {
+	p, ok, _ := parseProfileDoc(data, "embedded "+name)
+	if !ok {
 		return nil
 	}
 	return &p
@@ -260,8 +259,8 @@ func parseProfileDoc(data []byte, source string) (Profile, bool, error) {
 }
 
 func SidecarProfileFields(modelPath, taggerName string) []string {
-	sidecar, ok, err := parseSidecarProfile(modelPath, taggerName)
-	if !ok || err != nil {
+	sidecar, ok, _ := parseSidecarProfile(modelPath, taggerName)
+	if !ok {
 		return nil
 	}
 	var out []string

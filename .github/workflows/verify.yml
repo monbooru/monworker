@@ -49,6 +49,14 @@ jobs:
       - name: Build
         run: go build ./...
 
+      # What does not import the ONNX Runtime binding builds without a C
+      # compiler.
+      - name: Build for Windows
+        env:
+          GOOS: windows
+          CGO_ENABLED: 0
+        run: go build ./internal/config ./internal/ipc ./internal/models ./internal/pair ./internal/registry ./internal/server ./internal/shared/...
+
       - name: Vet
         run: go vet ./...
 

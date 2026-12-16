@@ -21,16 +21,6 @@ func (m message) bytes(field int64, b []byte) message {
 
 func (m message) text(field int64, s string) message { return m.bytes(field, []byte(s)) }
 
-// A side of 0 is one of any size.
-func tensorInfo(name string, side int64) message {
-	dim := message{}.number(1, side)
-	if side == 0 {
-		dim = message{}.text(2, "side")
-	}
-	shape := message{}.bytes(1, message{}.number(1, 1)).bytes(1, message{}.number(1, 3)).bytes(1, dim).bytes(1, dim)
-	return message{}.text(1, name).bytes(2, message{}.bytes(1, message{}.number(1, 1).bytes(2, shape)))
-}
-
 // Upscaler is a model that repeats each pixel scale times both ways, for a
 // side px square, or any size at 0.
 func Upscaler(scale int, side int64) []byte {
@@ -43,8 +33,8 @@ func Upscaler(scale int, side int64) []byte {
 			bytes(5, message{}.text(1, "mode").text(4, "nearest").number(20, 3))).
 		text(2, "upscaler").
 		bytes(5, message{}.number(1, 4).number(2, 1).text(8, "scales").bytes(9, scales)).
-		bytes(11, tensorInfo("input", side)).
-		bytes(12, tensorInfo("output", side*int64(scale)))
+		bytes(11, output("input", 1, 3, side, side)).
+		bytes(12, output("output", 1, 3, side*int64(scale), side*int64(scale)))
 	return message{}.number(1, 4).bytes(7, graph).bytes(8, message{}.number(2, 9))
 }
 
@@ -69,7 +59,7 @@ func Tagger(side, width int64) []byte {
 		bytes(1, message{}.text(1, "mean").text(2, "scores").text(4, "Flatten")).
 		bytes(1, message{}.text(1, "scores").text(1, "scores").text(2, "double").text(4, "Add")).
 		text(2, "tagger").
-		bytes(11, tensorInfo("input", side)).
+		bytes(11, output("input", 1, 3, side, side)).
 		bytes(12, output("scores", 1, width)).
 		bytes(12, output("double", 1, width))
 	return message{}.number(1, 4).bytes(7, graph).bytes(8, message{}.number(2, 9))

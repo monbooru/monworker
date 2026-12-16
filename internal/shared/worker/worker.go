@@ -1,7 +1,6 @@
 // Package worker is the wire of monworker's /v1, with a client and a fake
-// worker for tests. Frames travel as RGB8 pixels, raw or as PNG, scores come
-// back sparse and an upscaled frame as PNG, so the wire carries no tag and no
-// file name.
+// worker for tests. Frames go as RGB8 pixels, raw or PNG; scores come back
+// sparse and an upscale as PNG, so the wire carries no tag and no file name.
 package worker
 
 import (
@@ -28,10 +27,9 @@ const (
 	PathCatalog = "/v1/catalog"
 	PathTag     = "/v1/tag"
 	PathUpscale = "/v1/upscale"
-	// PathRegistry takes the registry's signed manifest with a model's
-	// registry files, which replace those the worker ran it with. Each is
-	// named by its path in the registry: a tagger's are under taggers/NAME/,
-	// an upscaler's is the plugins/NAME.json of a plugin that declares it.
+	// PathRegistry takes the registry's signed manifest with a model's files,
+	// which replace those the worker ran it with: a tagger's under taggers/NAME/,
+	// an upscaler's as the plugins/NAME.json of a plugin that declares it.
 	PathRegistry = "/v1/registry"
 )
 
@@ -195,10 +193,9 @@ type CatalogEntry struct {
 	DefaultTopK       map[string]int     `json:"default_top_k,omitempty"`
 	// The operator runs it in the models directory; empty when nothing is missing.
 	Command string `json:"command,omitempty"`
-	// Registry is the sha256 of each registry file the worker runs the
-	// model with, by file name: a tagger's, or the NAME.json of each plugin
-	// received that declares the upscaler; empty for a folder of the
-	// operator's.
+	// Registry is the sha256 of each registry file the model runs with, by
+	// file name: a tagger's, or the NAME.json of each received plugin that
+	// declares the upscaler; empty for a model put in its folder by hand.
 	Registry map[string]string `json:"registry,omitempty"`
 	// Differs names the files of Files that a received model's folder holds
 	// with another sha256, or lacks beside the ones it holds.
@@ -250,7 +247,6 @@ func (m PluginModel) ModelFile() ModelFile {
 	return ModelFile{Version: 1, Kind: m.Kind, Scale: m.Scale, Description: m.Description, By: m.By, Files: m.Files, Gated: m.Gated}
 }
 
-// PluginModels are the models a plugin's registry file declares.
 func PluginModels(file []byte) ([]PluginModel, error) {
 	var doc struct {
 		Models []PluginModel `json:"models"`
@@ -445,7 +441,6 @@ func startParts(mw *multipart.Writer, req any, name, ctype string) (io.Writer, e
 	return mw.CreatePart(head)
 }
 
-// readRequest reads the request part into req.
 func readRequest(r *http.Request, req any) (*multipart.Reader, error) {
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" {

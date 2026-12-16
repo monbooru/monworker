@@ -64,13 +64,7 @@ func sentTagger() map[string]string {
 }
 
 func TestATaggerSentWithTheManifestInstallsAsABuiltinDoes(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	was := registry.Kept
-	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
-	t.Cleanup(func() { registry.Kept = was })
-	c, _, _ := newWorkerWith(t, &fakeBackend{}, func(s *Server) {
-		s.free = func(string) (int64, error) { return 1 << 40, nil }
-	})
+	c, priv, _ := serveReceived(t)
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Second)
 
@@ -90,18 +84,8 @@ func TestATaggerSentWithTheManifestInstallsAsABuiltinDoes(t *testing.T) {
 	if err := put(c, "sent", "tags.csv", int64(len(sentLabels)), sentLabels); err != nil {
 		t.Fatal(err)
 	}
-	var ms []worker.Model
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if ms, err = c.Models(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if i := slices.IndexFunc(ms, func(m worker.Model) bool { return m.Name == "sent" }); i >= 0 && ms[i].Ready {
-			break
-		}
-	}
-	i := slices.IndexFunc(ms, func(m worker.Model) bool { return m.Name == "sent" })
-	if i < 0 || !ms[i].Ready || ms[i].Input.Size != 8 || ms[i].Labels != 2 {
-		t.Fatalf("models = %+v: want sent ready at the size its received profile gives", ms)
+	if m := readyModel(t, c, "sent"); m.Input.Size != 8 || m.Labels != 2 {
+		t.Fatalf("sent = %+v: want it at the size its received profile gives", m)
 	}
 	if _, err := c.Tag(ctx, worker.TagRequest{Models: []string{"sent"}, Priority: worker.PriorityInteractive, Frames: worker.FrameSpec{Size: 8}}, frames(1)); err != nil {
 		t.Errorf("tag with the sent tagger: %v", err)
@@ -109,12 +93,8 @@ func TestATaggerSentWithTheManifestInstallsAsABuiltinDoes(t *testing.T) {
 }
 
 func TestTheRegistryRouteRefusesWhatDoesNotCheck(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	c, priv, _ := serveReceived(t)
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
-	was := registry.Kept
-	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
-	t.Cleanup(func() { registry.Kept = was })
-	c, _ := newWorker(t, &fakeBackend{})
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Second)
 	if err := c.PutRegistry(ctx, signBundle(t, priv, at, sentTagger())); err != nil {
@@ -147,11 +127,7 @@ func TestTheRegistryRouteRefusesWhatDoesNotCheck(t *testing.T) {
 }
 
 func TestAManifestWithoutFilesTakesAWithdrawnTaggerOutOfTheCatalog(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	was := registry.Kept
-	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
-	t.Cleanup(func() { registry.Kept = was })
-	c, _ := newWorker(t, &fakeBackend{})
+	c, priv, _ := serveReceived(t)
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Second)
 	if err := c.PutRegistry(ctx, signBundle(t, priv, at, sentTagger())); err != nil {
@@ -177,13 +153,7 @@ func TestAManifestWithoutFilesTakesAWithdrawnTaggerOutOfTheCatalog(t *testing.T)
 
 func installSent(t *testing.T, at time.Time) (*worker.Client, ed25519.PrivateKey) {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	was := registry.Kept
-	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
-	t.Cleanup(func() { registry.Kept = was })
-	c, _, _ := newWorkerWith(t, &fakeBackend{}, func(s *Server) {
-		s.free = func(string) (int64, error) { return 1 << 40, nil }
-	})
+	c, priv, _ := serveReceived(t)
 	if err := c.PutRegistry(context.Background(), signBundle(t, priv, at, sentTagger())); err != nil {
 		t.Fatal(err)
 	}
@@ -285,11 +255,7 @@ func TestANewerBundleUpdatesAnInstalledTagger(t *testing.T) {
 }
 
 func TestABundleUpdatesAnEmbeddedTagger(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	was := registry.Kept
-	registry.Kept = registry.NewReceived(filepath.Join(t.TempDir(), "monworker-registry.json"), pub)
-	t.Cleanup(func() { registry.Kept = was })
-	c, _ := newWorker(t, &fakeBackend{})
+	c, priv, _ := serveReceived(t)
 	embedded := registryOf(t, c, "wd-swinv2")
 	if len(embedded) == 0 {
 		t.Fatal("wd-swinv2 reports no registry files")

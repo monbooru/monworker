@@ -31,11 +31,11 @@ func sidecar(more string) string {
 	return `{"version":1,"profile":{"layout":"nchw","channels":"rgb","normalize":"div255"` + more + `}}`
 }
 
-func installTagger(t *testing.T, dir, name, labels, more string) {
+func installTagger(t *testing.T, dir, name, labels string) {
 	t.Helper()
 	writeFile(t, filepath.Join(dir, name, "model.onnx"), string(onnxtest.Tagger(8, 3)))
 	writeFile(t, filepath.Join(dir, name, "tags.csv"), labels)
-	writeFile(t, filepath.Join(dir, name, "tagger.json"), sidecar(more))
+	writeFile(t, filepath.Join(dir, name, "tagger.json"), sidecar(""))
 }
 
 func orange(side int) []byte {
@@ -69,7 +69,7 @@ func wantScores(t *testing.T, got ipc.FrameScores, labels []int32, scores ...flo
 func TestATaggerScoresAndFollowsItsProfileOnDisk(t *testing.T) {
 	requireORT(t)
 	dir := t.TempDir()
-	installTagger(t, dir, "m", threeLabels, "")
+	installTagger(t, dir, "m", threeLabels)
 	e := New(Config{ModelsDir: dir, Slots: 2, Threads: 2})
 	defer e.ReleaseIdle(0)
 	wantScores(t, scoresOf(t, e, "m"), []int32{0, 1}, 1, 0.2)
@@ -85,7 +85,7 @@ func TestATaggerScoresAndFollowsItsProfileOnDisk(t *testing.T) {
 func TestNewExternalWeightsReloadTheModel(t *testing.T) {
 	requireORT(t)
 	dir := t.TempDir()
-	installTagger(t, dir, "m", threeLabels, "")
+	installTagger(t, dir, "m", threeLabels)
 	data := filepath.Join(dir, "m", "model.onnx.data")
 	writeFile(t, data, "old")
 	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
@@ -119,7 +119,7 @@ func TestAModelReplacedOnDiskIsLoadedAgain(t *testing.T) {
 func TestAReleaseWaitsForTheIdleTimeAndTheCalls(t *testing.T) {
 	requireORT(t)
 	dir := t.TempDir()
-	installTagger(t, dir, "m", threeLabels, "")
+	installTagger(t, dir, "m", threeLabels)
 	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
 	defer e.ReleaseIdle(0)
 	_ = scoresOf(t, e, "m")
@@ -148,7 +148,7 @@ func TestAReleaseWaitsForTheIdleTimeAndTheCalls(t *testing.T) {
 func TestLabelsThatDoNotFitTheOutputAreRefused(t *testing.T) {
 	requireORT(t)
 	dir := t.TempDir()
-	installTagger(t, dir, "m", threeLabels+"3,extra,0\n", "")
+	installTagger(t, dir, "m", threeLabels+"3,extra,0\n")
 	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
 	defer e.ReleaseIdle(0)
 	if _, err := e.Run(context.Background(), ipc.RunRequest{Models: []string{"m"}, Size: 8, Frames: [][]byte{orange(8)}}); err == nil || !strings.Contains(err.Error(), "4 labels for 3 outputs") {
@@ -167,7 +167,7 @@ func TestLabelsThatDoNotFitTheOutputAreRefused(t *testing.T) {
 func TestAReleaseGivesTheRuntimeBackOnceItsLastModelIsUnloaded(t *testing.T) {
 	requireORT(t)
 	dir := t.TempDir()
-	installTagger(t, dir, "m", threeLabels, "")
+	installTagger(t, dir, "m", threeLabels)
 	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
 	_ = scoresOf(t, e, "m")
 	e.Unload("m")
@@ -179,8 +179,8 @@ func TestAReleaseGivesTheRuntimeBackOnceItsLastModelIsUnloaded(t *testing.T) {
 func TestAChangedModelDoesNotWaitForTheCallsOfAnother(t *testing.T) {
 	requireORT(t)
 	dir := t.TempDir()
-	installTagger(t, dir, "busy", threeLabels, "")
-	installTagger(t, dir, "moved", threeLabels, "")
+	installTagger(t, dir, "busy", threeLabels)
+	installTagger(t, dir, "moved", threeLabels)
 	e := New(Config{ModelsDir: dir, Slots: 2, Threads: 2})
 	defer e.ReleaseIdle(0)
 	_ = scoresOf(t, e, "moved")

@@ -434,8 +434,8 @@ func TestATaggerTakesTheNameOfAWithdrawnUpscaler(t *testing.T) {
 	accept := func(hour int, files map[string]string, gone ...string) error {
 		return r.Accept(s.sign(t, day.Add(time.Duration(hour)*time.Hour), files, nil, withdrawn(gone...)...))
 	}
-	for plugin, hour := range map[string]int{"a": 0, "b": 0} {
-		if err := accept(hour, map[string]string{"plugins/" + plugin + ".json": declares(4, "up")}); err != nil {
+	for _, plugin := range []string{"a", "b"} {
+		if err := accept(0, map[string]string{"plugins/" + plugin + ".json": declares(4, "up")}); err != nil {
 			t.Fatal(err)
 		}
 	}
