@@ -109,6 +109,7 @@ func TestAChildGoneWithACancelledTileIsDropped(t *testing.T) {
 
 type fakeHandler struct {
 	started  chan struct{}
+	stopped  chan struct{}
 	unloaded chan string
 }
 
@@ -116,6 +117,9 @@ func (h fakeHandler) Run(ctx context.Context, req RunRequest) (RunResponse, erro
 	if req.Size == 0 {
 		close(h.started)
 		<-ctx.Done()
+		if h.stopped != nil {
+			close(h.stopped)
+		}
 		return RunResponse{}, ctx.Err()
 	}
 	return RunResponse{Results: [][]FrameScores{{{Err: fmt.Sprint(req.Size)}}}}, nil
@@ -150,7 +154,7 @@ func served(t *testing.T, h Handler) *Conn {
 }
 
 func TestCallsInFlightGetTheirOwnRepliesAndACancelStopsOnlyItsCall(t *testing.T) {
-	h := fakeHandler{started: make(chan struct{})}
+	h := fakeHandler{started: make(chan struct{}), stopped: make(chan struct{})}
 	c := served(t, h)
 	ctx, cancel := context.WithCancel(context.Background())
 	slow := make(chan error, 1)
@@ -168,6 +172,11 @@ func TestCallsInFlightGetTheirOwnRepliesAndACancelStopsOnlyItsCall(t *testing.T)
 	cancel()
 	if err := <-slow; !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled call: %v", err)
+	}
+	select {
+	case <-h.stopped:
+	case <-time.After(2 * time.Second):
+		t.Error("the child was not told of the cancel")
 	}
 	if resp, err := c.Call(context.Background(), Request{Method: MethodStatus}); err != nil || !slices.Equal(resp.Status.Loaded, []string{"m"}) {
 		t.Errorf("status after the cancel: %+v, %v", resp, err)

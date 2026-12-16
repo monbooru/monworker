@@ -1,0 +1,119 @@
+package infer
+
+import (
+	"context"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/monbooru/monworker/internal/ipc"
+	"github.com/monbooru/monworker/internal/onnxtest"
+	"github.com/monbooru/monworker/internal/shared/worker"
+)
+
+const threeLabels = "id,name,category\n0,red,0\n1,green,0\n2,blue,0\n"
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sidecar(more string) string {
+	return `{"version":1,"profile":{"layout":"nchw","channels":"rgb","normalize":"div255"` + more + `}}`
+}
+
+func installTagger(t *testing.T, dir, name, labels, more string) {
+	t.Helper()
+	writeFile(t, filepath.Join(dir, name, "model.onnx"), string(onnxtest.Tagger(8)))
+	writeFile(t, filepath.Join(dir, name, "tags.csv"), labels)
+	writeFile(t, filepath.Join(dir, name, "tagger.json"), sidecar(more))
+}
+
+func orange(side int) []byte {
+	f := make([]byte, 3*side*side)
+	for i := 0; i < len(f); i += 3 {
+		f[i], f[i+1] = 255, 51
+	}
+	return f
+}
+
+func scoresOf(t *testing.T, e *Engine, name string) ipc.FrameScores {
+	t.Helper()
+	resp, err := e.Run(context.Background(), ipc.RunRequest{Models: []string{name}, Size: 8, Frames: [][]byte{orange(8)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.Results[0][0]
+}
+
+func wantScores(t *testing.T, got ipc.FrameScores, labels []int32, scores ...float64) {
+	t.Helper()
+	ok := got.Err == "" && slices.Equal(got.I, labels) && len(got.S) == len(scores)
+	for i := 0; ok && i < len(scores); i++ {
+		ok = math.Abs(float64(got.S[i])-scores[i]) < 1e-4
+	}
+	if !ok {
+		t.Errorf("scores = %+v, want %v %v", got, labels, scores)
+	}
+}
+
+func TestATaggerScoresAndFollowsItsProfileOnDisk(t *testing.T) {
+	requireORT(t)
+	dir := t.TempDir()
+	installTagger(t, dir, "m", threeLabels, "")
+	e := New(Config{ModelsDir: dir, Slots: 2, Threads: 2})
+	defer e.ReleaseIdle(0)
+	wantScores(t, scoresOf(t, e, "m"), []int32{0, 1}, 1, 0.2)
+	writeFile(t, filepath.Join(dir, "m", "tagger.json"), sidecar(`,"activation":"logits"`))
+	wantScores(t, scoresOf(t, e, "m"), []int32{0, 1, 2}, 0.731059, 0.549834, 0.5)
+	writeFile(t, filepath.Join(dir, "m", "tagger.json"), sidecar(`,"output_index":1`))
+	wantScores(t, scoresOf(t, e, "m"), []int32{0, 1}, 2, 0.4)
+	if e.budget.free != e.budget.total {
+		t.Errorf("%d of %d threads are free after the calls", e.budget.free, e.budget.total)
+	}
+}
+
+func TestAModelReplacedOnDiskIsLoadedAgain(t *testing.T) {
+	requireORT(t)
+	dir := t.TempDir()
+	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
+	defer e.ReleaseIdle(0)
+	for _, side := range []int{96, 160} {
+		installUpscaler(t, dir, "up", 2, onnxtest.Upscaler(2, int64(side)))
+		if _, err := e.Upscale(context.Background(), ipc.UpscaleRequest{Model: "up", Size: side, Tile: make([]byte, 3*side*side)}); err != nil {
+			t.Errorf("%d px: %v", side, err)
+		}
+	}
+}
+
+func TestAReleaseWaitsForTheIdleTimeAndTheCalls(t *testing.T) {
+	requireORT(t)
+	dir := t.TempDir()
+	installTagger(t, dir, "m", threeLabels, "")
+	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
+	defer e.ReleaseIdle(0)
+	_ = scoresOf(t, e, "m")
+	if e.ReleaseIdle(time.Hour) {
+		t.Error("released before the idle time")
+	}
+	_, done, err := e.hold(context.Background(), []string{"m"}, worker.KindTagger, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.ReleaseIdle(0) {
+		t.Error("released under a call")
+	}
+	done()
+	if !e.ReleaseIdle(0) || len(e.Status().Loaded) != 0 {
+		t.Errorf("not released once idle: %v", e.Status().Loaded)
+	}
+	wantScores(t, scoresOf(t, e, "m"), []int32{0, 1}, 1, 0.2)
+}

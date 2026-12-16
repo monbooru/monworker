@@ -12,23 +12,35 @@ import (
 	"testing"
 )
 
-const crashChildEnv = "MONWORKER_IPC_TEST_CRASH"
+const (
+	crashChildEnv = "MONWORKER_IPC_TEST_CRASH"
+	serveChildEnv = "MONWORKER_IPC_TEST_SERVE"
+)
 
 func TestMain(m *testing.M) {
 	if os.Getenv(crashChildEnv) != "" {
 		crashOnTheFirstCall()
 	}
+	if os.Getenv(serveChildEnv) != "" {
+		if err := Serve(context.Background(), frontAddr(), os.Getenv(TokenEnv), fakeHandler{}); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
-func crashOnTheFirstCall() {
-	addr := ""
+func frontAddr() string {
 	for _, a := range os.Args[1:] {
 		if v, ok := strings.CutPrefix(a, "--addr="); ok {
-			addr = v
+			return v
 		}
 	}
-	conn, err := net.Dial("tcp", addr)
+	return ""
+}
+
+func crashOnTheFirstCall() {
+	conn, err := net.Dial("tcp", frontAddr())
 	if err != nil {
 		os.Exit(1)
 	}
@@ -83,6 +95,27 @@ func TestEveryCallInFlightIsToldOfTheExit(t *testing.T) {
 	wg.Wait()
 	for _, err := range errs {
 		wantCrashNamed(t, err)
+	}
+}
+
+func TestAReleaseAndACloseStopTheChildAndACallStartsAnother(t *testing.T) {
+	t.Setenv(serveChildEnv, "1")
+	c := &Child{}
+	for _, stop := range []struct {
+		name string
+		do   func()
+	}{
+		{"release", func() { c.ReleaseIdle(0) }},
+		{"close", c.Close},
+	} {
+		if _, err := c.Run(context.Background(), RunRequest{Size: 1}); err != nil {
+			t.Fatalf("%s: %v", stop.name, err)
+		}
+		cmd := c.cmd
+		stop.do()
+		if c.cmd != nil || cmd.ProcessState == nil || !cmd.ProcessState.Success() {
+			t.Errorf("after a %s the child is %v", stop.name, cmd.ProcessState)
+		}
 	}
 }
 

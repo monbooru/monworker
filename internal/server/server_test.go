@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,13 +27,17 @@ type fakeBackend struct {
 	tiles    []ipc.UpscaleRequest
 	step     chan error
 	unloaded []string
+	fail     error
 }
 
 func (b *fakeBackend) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, error) {
 	b.mu.Lock()
 	b.calls = append(b.calls, req)
-	block := b.block
+	block, fail := b.block, b.fail
 	b.mu.Unlock()
+	if fail != nil {
+		return ipc.RunResponse{}, fail
+	}
 	if block != nil {
 		select {
 		case <-block:
@@ -138,11 +143,24 @@ func TestEveryRouteButHealthWantsAToken(t *testing.T) {
 		t.Fatalf("health: %v %v", resp, err)
 	}
 	_ = resp.Body.Close()
-	for _, tok := range []string{"", "nope"} {
-		bad := &worker.Client{BaseURL: c.BaseURL, Token: tok}
-		var se *worker.StatusError
-		if _, err := bad.Models(context.Background()); !errors.As(err, &se) || se.Status != http.StatusUnauthorized {
-			t.Errorf("token %q: %v", tok, err)
+	for _, route := range []string{
+		"GET " + worker.PathInfo, "GET " + worker.PathModels, "GET " + worker.PathModels + "/wd/labels",
+		"PUT " + worker.PathModelFile("wd", "model.onnx"), "DELETE " + worker.PathModel("wd"),
+		"GET " + worker.PathCatalog, "PUT " + worker.PathRegistry, "POST " + worker.PathTag, "POST " + worker.PathUpscale,
+		"GET " + worker.PathUpscaleJob("x"), "GET " + worker.PathUpscaleResult("x"), "DELETE " + worker.PathUpscaleJob("x"),
+		"POST /api/v1/pair/remove",
+	} {
+		method, path, _ := strings.Cut(route, " ")
+		for _, tok := range []string{"", "nope"} {
+			req, _ := http.NewRequest(method, c.BaseURL+path, nil)
+			if tok != "" {
+				req.Header.Set("Authorization", "Bearer "+tok)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil || resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("%s, token %q: %v %v", route, tok, resp, err)
+			}
+			_ = resp.Body.Close()
 		}
 	}
 	for _, tok := range []string{"paired", "run-secret"} {
@@ -265,6 +283,53 @@ func TestQueueLetsAnInteractiveCallPassTheBatch(t *testing.T) {
 	wg.Wait()
 	if first := <-order; first != "interactive" {
 		t.Errorf("first served: %s", first)
+	}
+}
+
+func TestACancelledWaiterLeavesItsSlotToTheNext(t *testing.T) {
+	q := newQueue(1)
+	if err := q.admit(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	gone, next := make(chan error, 1), make(chan error, 1)
+	go func() { gone <- q.admit(ctx, false) }()
+	time.Sleep(20 * time.Millisecond)
+	go func() { next <- q.admit(context.Background(), false) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	if err := <-gone; !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled waiter: %v", err)
+	}
+	q.done()
+	if err := <-next; err != nil {
+		t.Error(err)
+	}
+	q.done()
+	if q.free != 1 || q.busy() {
+		t.Errorf("%d slots free, busy %v, once every call is done", q.free, q.busy())
+	}
+}
+
+func TestAFailedTagCallIsA500AndGivesItsSlotBack(t *testing.T) {
+	b := &fakeBackend{fail: errors.New("out of memory")}
+	c, _ := newWorker(t, b)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tag := func() error {
+		_, err := c.Tag(ctx, worker.TagRequest{Models: []string{"wd"}, Frames: worker.FrameSpec{Size: 8}}, frames(1))
+		return err
+	}
+	for range 3 {
+		if status, _ := statusOf(tag()); status != http.StatusInternalServerError {
+			t.Errorf("status = %d, want 500", status)
+		}
+	}
+	b.mu.Lock()
+	b.fail = nil
+	b.mu.Unlock()
+	if err := tag(); err != nil {
+		t.Errorf("the call after: %v", err)
 	}
 }
 
