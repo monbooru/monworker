@@ -47,6 +47,8 @@ type Server struct {
 	calls    atomic.Int32
 	use      *modelUse
 	upscales *upscales
+	ctx      context.Context
+	stop     context.CancelFunc
 	catalog  func(name string) (worker.CatalogEntry, bool)
 	free     func(dir string) (int64, error)
 	mux      *http.ServeMux
@@ -55,6 +57,7 @@ type Server struct {
 func New(cfg config.Config, version string, backend Backend, store *config.Store, digests *models.Digests) *Server {
 	s := &Server{cfg: cfg, version: version, backend: backend, store: store, digests: digests, queue: newQueue(cfg.Parallel),
 		use: newModelUse(), upscales: newUpscales(filepath.Join(cfg.Cache, ".upscale-cache")), catalog: models.Listed, free: freeSpace, mux: http.NewServeMux()}
+	s.ctx, s.stop = context.WithCancel(context.Background())
 	s.mux.HandleFunc("GET /health", s.health)
 	s.mux.HandleFunc("GET "+worker.PathInfo, s.auth(s.info))
 	s.mux.HandleFunc("GET "+worker.PathModels, s.auth(s.models))
@@ -71,6 +74,9 @@ func New(cfg config.Config, version string, backend Backend, store *config.Store
 	s.mux.HandleFunc("POST /api/v1/pair/remove", s.auth(s.pairRemove))
 	return s
 }
+
+// StopUpscales cancels the upscales, those still to come too.
+func (s *Server) StopUpscales() { s.stop() }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()

@@ -29,11 +29,15 @@ type Child struct {
 	Args []string
 	// A call holds mu for reading; starting and stopping the child hold
 	// it for writing.
-	mu         sync.RWMutex
+	mu sync.RWMutex
+	// The first calls start the child one at a time under starting: one
+	// waiting for mu instead would wait for another's whole call.
+	starting   sync.Mutex
 	cmd        *exec.Cmd
 	conn       *Conn
 	inFlight   atomic.Int32
-	pid        atomic.Int32
+	process    atomic.Pointer[os.Process]
+	closed     bool
 	lastStatus atomic.Pointer[Status]
 	said       lastLine
 	Provider   string
@@ -89,6 +93,9 @@ func (l *lastLine) take() string {
 
 // Caller must hold c.mu.
 func (c *Child) ensureRunning() error {
+	if c.closed {
+		return errors.New("the worker is stopping")
+	}
 	if c.cmd != nil && c.conn != nil {
 		return nil
 	}
@@ -131,7 +138,7 @@ func (c *Child) ensureRunning() error {
 			return fmt.Errorf("accept the inference child: %w", a.err)
 		}
 		c.cmd, c.conn = cmd, NewConn(a.conn)
-		c.pid.Store(int32(cmd.Process.Pid))
+		c.process.Store(cmd.Process)
 		return nil
 	case <-time.After(15 * time.Second):
 		_ = cmd.Process.Kill()
@@ -186,7 +193,7 @@ func (c *Child) reap(dropConnFirst bool, verb string) *os.ProcessState {
 		pid = ps.Pid()
 	}
 	c.cmd = nil
-	c.pid.Store(0)
+	c.process.Store(nil)
 	c.lastStatus.Store(nil)
 	if crashed(ps) {
 		logx.Warnf("infer: child %s pid=%d: %s", verb, pid, exitText(ps))
@@ -284,17 +291,32 @@ func (c *Child) infer(ctx context.Context, req Request) (Response, error) {
 func (c *Child) acquire() (*Conn, error) {
 	for {
 		c.mu.RLock()
-		if c.conn != nil {
-			return c.conn, nil
+		conn := c.conn
+		if conn != nil && !conn.gone() {
+			return conn, nil
 		}
 		c.mu.RUnlock()
-		c.mu.Lock()
-		err := c.ensureRunning()
-		c.mu.Unlock()
-		if err != nil {
+		if conn != nil {
+			_ = c.drop(conn, nil)
+		}
+		if err := c.start(); err != nil {
 			return nil, err
 		}
 	}
+}
+
+func (c *Child) start() error {
+	c.starting.Lock()
+	defer c.starting.Unlock()
+	c.mu.RLock()
+	running := c.conn != nil
+	c.mu.RUnlock()
+	if running {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ensureRunning()
 }
 
 // drop takes down a child whose connection failed, unless another call
@@ -318,58 +340,39 @@ func (c *Child) drop(conn *Conn, err error) error {
 
 // A busy child answers between two frames, but not while it loads a
 // model, which can take longer than a caller of /v1/info waits.
-const busyStatusTimeout = time.Second
+const statusTimeout = time.Second
 
-// Status asks the child, a busy one alongside its calls; one that does not
-// answer in time is given its last snapshot. A child not running reports
-// nothing loaded.
+// Status asks the child; one that does not answer in time is given its last
+// snapshot, one not running reports nothing loaded. It waits for no lock: a
+// start or a stop holds c.mu as long as the calls in flight run.
 func (c *Child) Status() Status {
-	if c.inFlight.Load() > 0 {
-		return c.busyStatus()
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.conn == nil {
-		return Status{}
-	}
-	resp, err := c.shortCall(Request{Method: MethodStatus})
-	if err != nil || resp.Status == nil {
-		return Status{}
-	}
-	snap := *resp.Status
-	c.lastStatus.Store(&snap)
-	return snap
-}
-
-// busyStatus takes no lock it would wait for: a start or a stop waiting on
-// the calls in flight would hold it up as long as they run.
-func (c *Child) busyStatus() Status {
 	snap := Status{Provider: cmp.Or(c.Provider, "cpu")}
-	if cached := c.lastStatus.Load(); cached != nil {
-		snap = *cached
+	if last := c.lastStatus.Load(); last != nil {
+		snap = *last
 	}
 	if c.mu.TryRLock() {
 		if c.conn != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), busyStatusTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 			resp, err := c.conn.Call(ctx, Request{Method: MethodStatus})
 			cancel()
 			if err == nil && resp.Status != nil {
-				fresh := *resp.Status
-				c.lastStatus.Store(&fresh)
-				snap = fresh
+				snap = *resp.Status
+				c.lastStatus.Store(resp.Status)
 			}
+		}
+		if c.conn == nil || c.conn.gone() {
+			snap = Status{}
 		}
 		c.mu.RUnlock()
 	}
-	snap.InUse = true
+	snap.InUse = snap.InUse || c.inFlight.Load() > 0
 	return snap
 }
 
 func (c *Child) ReleaseIdle(after time.Duration) bool {
-	if c.inFlight.Load() > 0 {
+	if c.inFlight.Load() > 0 || !c.mu.TryLock() {
 		return false
 	}
-	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.conn == nil {
 		return false
@@ -405,9 +408,19 @@ func (c *Child) Unload(ctx context.Context, model string) error {
 	return nil
 }
 
+// A call still running past closeGrace ends with its child killed.
+const closeGrace = 2 * time.Second
+
 func (c *Child) Close() {
+	kill := time.AfterFunc(closeGrace, func() {
+		if p := c.process.Load(); p != nil {
+			_ = p.Kill()
+		}
+	})
+	defer kill.Stop()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.closed = true
 	c.shutdownLocked()
 }
 
@@ -426,5 +439,3 @@ func (c *Child) shutdownLocked() {
 	}
 	c.reap(false, "stopped")
 }
-
-func (c *Child) PID() int { return int(c.pid.Load()) }

@@ -98,10 +98,10 @@ func serve(ctx context.Context, conn net.Conn, h Handler) error {
 				_ = write(Response{ID: req.ID})
 			})
 		case MethodStatus:
-			st := h.Status()
-			if err := write(Response{ID: req.ID, Status: &st}); err != nil {
-				return err
-			}
+			wg.Go(func() {
+				st := h.Status()
+				_ = write(Response{ID: req.ID, Status: &st})
+			})
 		case MethodReleaseIdle:
 			if err := write(Response{ID: req.ID, Released: h.ReleaseIdle(req.IdleAfter)}); err != nil {
 				return err

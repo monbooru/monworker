@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -22,7 +23,7 @@ func TestMain(m *testing.M) {
 		crashOnTheFirstCall()
 	}
 	if os.Getenv(serveChildEnv) != "" {
-		if err := Serve(context.Background(), frontAddr(), os.Getenv(TokenEnv), fakeHandler{}); err != nil {
+		if err := Serve(context.Background(), frontAddr(), os.Getenv(TokenEnv), stuckHandler{}); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -116,6 +117,61 @@ func TestAReleaseAndACloseStopTheChildAndACallStartsAnother(t *testing.T) {
 		if c.cmd != nil || cmd.ProcessState == nil || !cmd.ProcessState.Success() {
 			t.Errorf("after a %s the child is %v", stop.name, cmd.ProcessState)
 		}
+	}
+}
+
+func TestACallAfterAnIdleChildDiedStartsAnother(t *testing.T) {
+	t.Setenv(serveChildEnv, "1")
+	c := &Child{}
+	defer c.Close()
+	run := func() error {
+		_, err := c.Run(context.Background(), RunRequest{Size: 1})
+		return err
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	dead := c.conn
+	if err := c.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-dead.done
+	if err := run(); err != nil {
+		t.Errorf("the next call: %v", err)
+	}
+}
+
+type stuckHandler struct{ fakeHandler }
+
+func (stuckHandler) Upscale(context.Context, UpscaleRequest) (UpscaleResponse, error) { select {} }
+
+func TestACloseEndsACallThatDoesNotStop(t *testing.T) {
+	t.Setenv(serveChildEnv, "1")
+	c := &Child{}
+	if _, err := c.Run(context.Background(), RunRequest{Size: 1}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	tile := make(chan error, 1)
+	go func() {
+		_, err := c.Upscale(ctx, UpscaleRequest{})
+		tile <- err
+	}()
+	for c.inFlight.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	start := time.Now()
+	c.Close()
+	if d := time.Since(start); d > 2*closeGrace {
+		t.Errorf("the close took %s", d)
+	}
+	if err := <-tile; err == nil {
+		t.Error("the tile ended without an error")
+	}
+	if _, err := c.Run(context.Background(), RunRequest{Size: 1}); err == nil || c.cmd != nil {
+		t.Errorf("a call after the close: %v", err)
 	}
 }
 

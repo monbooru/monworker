@@ -137,7 +137,7 @@ func (s *Server) postUpscale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := tiler{pix: pix, width: width, height: height, side: side, scale: f.Scale}
-	ctx, stop := context.WithCancel(context.Background())
+	ctx, stop := context.WithCancel(s.ctx)
 	id := rand.Text()
 	s.upscales.mu.Lock()
 	s.upscales.jobs[id] = &upscaleJob{token: bearer(r), progress: worker.UpscaleProgress{Total: len(t.tiles())}, stop: stop}

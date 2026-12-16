@@ -41,6 +41,8 @@ func (b *budget) acquire(ctx context.Context, n int) error {
 			if q == w {
 				b.waiters = append(b.waiters[:i], b.waiters[i+1:]...)
 				b.mu.Unlock()
+				// It may have held back calls that fit.
+				b.release(0)
 				return ctx.Err()
 			}
 		}

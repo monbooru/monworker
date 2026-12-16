@@ -14,7 +14,7 @@ test:
 test-race:
 	go test -race -timeout 30m ./...
 
-MODELS_ENV = $(if $(MODELS),MONWORKER_TEST_MODELS=$(MODELS)) $(if $(MODELS_EVAL),MONWORKER_TEST_EVAL=$(MODELS_EVAL))
+MODELS_ENV = $(if $(MODELS),MONWORKER_TEST_MODELS=$(abspath $(MODELS))) $(if $(MODELS_EVAL),MONWORKER_TEST_EVAL=$(abspath $(MODELS_EVAL)))
 
 test-models:
 	$(MODELS_ENV) go test -timeout 30m ./...

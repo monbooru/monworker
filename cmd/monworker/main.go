@@ -28,6 +28,10 @@ import (
 
 var version = "dev"
 
+// stopGrace is what the calls in flight have to end; the child has as long
+// again, and monbooru kills a worker it runs after 5 s.
+const stopGrace = 2 * time.Second
+
 func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "child" {
 		runChild(os.Args[2:])
@@ -119,9 +123,14 @@ func run(cfg config.Config) error {
 		}
 	case <-ctx.Done():
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// A second signal ends the process at once.
+	stop()
+	srv.StopUpscales()
+	shutdown, cancel := context.WithTimeout(context.Background(), stopGrace)
 	defer cancel()
-	_ = hs.Shutdown(shutdown)
+	if hs.Shutdown(shutdown) != nil {
+		_ = hs.Close()
+	}
 	return nil
 }
 

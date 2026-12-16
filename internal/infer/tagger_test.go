@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,6 +82,27 @@ func TestATaggerScoresAndFollowsItsProfileOnDisk(t *testing.T) {
 	}
 }
 
+func TestNewExternalWeightsReloadTheModel(t *testing.T) {
+	requireORT(t)
+	dir := t.TempDir()
+	installTagger(t, dir, "m", threeLabels, "")
+	data := filepath.Join(dir, "m", "model.onnx.data")
+	writeFile(t, data, "old")
+	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
+	defer e.ReleaseIdle(0)
+	_ = scoresOf(t, e, "m")
+	first := e.sessions["m"]
+	_ = scoresOf(t, e, "m")
+	if e.sessions["m"] != first {
+		t.Error("loaded again with nothing changed")
+	}
+	writeFile(t, data, "newer")
+	_ = scoresOf(t, e, "m")
+	if e.sessions["m"] == first {
+		t.Error("the session of the old weights runs on")
+	}
+}
+
 func TestAModelReplacedOnDiskIsLoadedAgain(t *testing.T) {
 	requireORT(t)
 	dir := t.TempDir()
@@ -101,6 +123,11 @@ func TestAReleaseWaitsForTheIdleTimeAndTheCalls(t *testing.T) {
 	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
 	defer e.ReleaseIdle(0)
 	_ = scoresOf(t, e, "m")
+	e.mu.Lock()
+	if e.ReleaseIdle(0) {
+		t.Error("released under a load")
+	}
+	e.mu.Unlock()
 	if e.ReleaseIdle(time.Hour) {
 		t.Error("released before the idle time")
 	}
@@ -116,4 +143,54 @@ func TestAReleaseWaitsForTheIdleTimeAndTheCalls(t *testing.T) {
 		t.Errorf("not released once idle: %v", e.Status().Loaded)
 	}
 	wantScores(t, scoresOf(t, e, "m"), []int32{0, 1}, 1, 0.2)
+}
+
+func TestLabelsThatDoNotFitTheOutputAreRefused(t *testing.T) {
+	requireORT(t)
+	dir := t.TempDir()
+	installTagger(t, dir, "m", threeLabels+"3,extra,0\n", "")
+	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
+	defer e.ReleaseIdle(0)
+	if _, err := e.Run(context.Background(), ipc.RunRequest{Models: []string{"m"}, Size: 8, Frames: [][]byte{orange(8)}}); err == nil || !strings.Contains(err.Error(), "4 labels for 3 outputs") {
+		t.Errorf("4 labels over 3 outputs: %v", err)
+	}
+	if !e.ReleaseIdle(0) {
+		t.Error("the runtime is kept after the only load failed")
+	}
+}
+
+func TestAReleaseGivesTheRuntimeBackOnceItsLastModelIsUnloaded(t *testing.T) {
+	requireORT(t)
+	dir := t.TempDir()
+	installTagger(t, dir, "m", threeLabels, "")
+	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
+	_ = scoresOf(t, e, "m")
+	e.Unload("m")
+	if !e.ReleaseIdle(0) || e.initialized {
+		t.Error("the runtime is kept with no model loaded")
+	}
+}
+
+func TestAChangedModelDoesNotWaitForTheCallsOfAnother(t *testing.T) {
+	requireORT(t)
+	dir := t.TempDir()
+	installTagger(t, dir, "busy", threeLabels, "")
+	installTagger(t, dir, "moved", threeLabels, "")
+	e := New(Config{ModelsDir: dir, Slots: 2, Threads: 2})
+	defer e.ReleaseIdle(0)
+	_ = scoresOf(t, e, "moved")
+	_, done, err := e.hold(context.Background(), []string{"busy"}, worker.KindTagger, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	writeFile(t, filepath.Join(dir, "moved", "tagger.json"), sidecar(`,"output_index":1`))
+	got := make(chan ipc.FrameScores, 1)
+	go func() { got <- scoresOf(t, e, "moved") }()
+	select {
+	case s := <-got:
+		wantScores(t, s, []int32{0, 1}, 2, 0.4)
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting for the other model's call")
+	}
 }

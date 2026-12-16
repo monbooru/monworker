@@ -42,6 +42,28 @@ func TestBudgetServesInTurnAndGivesBackACancelledShare(t *testing.T) {
 	}
 }
 
+func TestACancelledCallLetsTheNextThatFitsGo(t *testing.T) {
+	b := newBudget(4)
+	if err := b.acquire(context.Background(), 3); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = b.acquire(ctx, 4) }()
+	time.Sleep(20 * time.Millisecond)
+	small := make(chan error, 1)
+	go func() { small <- b.acquire(context.Background(), 1) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-small:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("a call whose thread is free still waits")
+	}
+}
+
 func TestSessionWorkersShrinkWithTheInputArea(t *testing.T) {
 	for _, tc := range []struct {
 		provider        string
@@ -80,6 +102,9 @@ func TestARunNamingAModelThatIsNotThereIsRefused(t *testing.T) {
 func requireORT(t *testing.T) {
 	t.Helper()
 	if _, err := os.Stat(sharedLibPath()); err != nil {
+		if os.Getenv("ORT_LIB_PATH") != "" || os.Getenv("MONWORKER_TEST_MODELS") != "" {
+			t.Fatalf("onnxruntime shared library: %v", err)
+		}
 		t.Skipf("onnxruntime shared library not available: %v", err)
 	}
 }
@@ -214,6 +239,6 @@ func TestConformance_MatchesTheReferenceScores(t *testing.T) {
 		ran++
 	}
 	if ran == 0 {
-		t.Skip("no expected model is installed")
+		t.Fatalf("no model of %s is installed in %s", evalDir, dir)
 	}
 }

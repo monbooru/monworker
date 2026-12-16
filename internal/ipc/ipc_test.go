@@ -10,6 +10,7 @@ import (
 	"net"
 	"os/exec"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -255,7 +256,7 @@ func TestStatusWhileBusyKeepsTheSnapshotWhenTheChildIsSilent(t *testing.T) {
 	if !st.InUse || !slices.Equal(st.Loaded, []string{"m"}) || st.Provider != "cuda" {
 		t.Errorf("status of a silent child: %+v, want the snapshot in use", st)
 	}
-	if d := time.Since(start); d > 3*busyStatusTimeout {
+	if d := time.Since(start); d > 3*statusTimeout {
 		t.Errorf("status waited %s on a silent child", d)
 	}
 }
@@ -286,5 +287,65 @@ func TestAnUpscaleGoesToTheChildAndItsErrorComesBack(t *testing.T) {
 	}
 	if resp, err := c.conn.Call(ctx, Request{Method: MethodUpscale, Run: &RunRequest{}}); err != nil || resp.Err == "" {
 		t.Errorf("an upscale without its tile: %+v, %v", resp, err)
+	}
+}
+
+type loadingHandler struct {
+	fakeHandler
+	mu      *sync.Mutex
+	loading chan struct{}
+	end     chan struct{}
+}
+
+func (h loadingHandler) Run(ctx context.Context, _ RunRequest) (RunResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.loading <- struct{}{}
+	<-h.end
+	return RunResponse{}, ctx.Err()
+}
+
+func (h loadingHandler) Status() Status {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return Status{Loaded: []string{"m"}}
+}
+
+func TestAStatusLeavesAChildStillLoadingForACancelledCallAlone(t *testing.T) {
+	h := loadingHandler{mu: &sync.Mutex{}, loading: make(chan struct{}, 1), end: make(chan struct{})}
+	conn := served(t, h)
+	c := &Child{cmd: &exec.Cmd{}, conn: conn}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Run(ctx, RunRequest{})
+		done <- err
+	}()
+	<-h.loading
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("the cancelled call: %v", err)
+	}
+	for range 2 {
+		start := time.Now()
+		c.Status()
+		if d := time.Since(start); d > 3*statusTimeout {
+			t.Errorf("status waited %s for the load", d)
+		}
+	}
+	close(h.end)
+	if st := c.Status(); c.conn != conn || !slices.Equal(st.Loaded, []string{"m"}) {
+		t.Errorf("once loaded: %+v, child kept %v", st, c.conn == conn)
+	}
+}
+
+func TestAStatusOfADeadChildReportsNothingLoaded(t *testing.T) {
+	front, child := net.Pipe()
+	c := &Child{cmd: &exec.Cmd{}, conn: NewConn(front)}
+	c.lastStatus.Store(&Status{Loaded: []string{"m"}, InUse: true})
+	_ = child.Close()
+	<-c.conn.done
+	if st := c.Status(); len(st.Loaded) != 0 || st.InUse {
+		t.Errorf("status = %+v", st)
 	}
 }

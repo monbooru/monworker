@@ -179,7 +179,14 @@ func NewConn(c net.Conn) *Conn {
 	return ic
 }
 
-func (c *Conn) Done() <-chan struct{} { return c.done }
+func (c *Conn) gone() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}
 
 func (c *Conn) readLoop() {
 	defer close(c.done)

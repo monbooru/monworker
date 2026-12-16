@@ -52,18 +52,17 @@ func New(cfg Config) *Engine {
 }
 
 type session struct {
-	kind       string
-	scale      int
-	modelStamp fileStamp
-	labelStamp fileStamp
-	profileFP  string
-	s          *ort.DynamicAdvancedSession
-	opts       *ort.SessionOptions
-	cleanup    func()
-	profile    models.Profile
-	size       int
-	threads    int
-	calls      int
+	kind      string
+	scale     int
+	stamps    []fileStamp
+	profileFP string
+	s         *ort.DynamicAdvancedSession
+	opts      *ort.SessionOptions
+	cleanup   func()
+	profile   models.Profile
+	size      int
+	threads   int
+	calls     int
 }
 
 type fileStamp struct {
@@ -71,29 +70,25 @@ type fileStamp struct {
 	modTime time.Time
 }
 
-func stampOf(path string) (fileStamp, bool) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return fileStamp{}, false
+// stampsOf is nil when one of f's files cannot be read.
+func stampsOf(f models.Folder) []fileStamp {
+	var out []fileStamp
+	for _, path := range f.Files() {
+		fi, err := os.Stat(path)
+		if err != nil {
+			return nil
+		}
+		out = append(out, fileStamp{fi.Size(), fi.ModTime()})
 	}
-	return fileStamp{fi.Size(), fi.ModTime()}, true
+	return out
 }
 
 func (s *session) fresh(f models.Folder) bool {
 	if f.Kind != s.kind || f.Scale != s.scale {
 		return false
 	}
-	model, okModel := stampOf(f.ModelPath())
-	labels, okLabels := labelStampOf(f)
-	return f.Err == nil && okModel && okLabels && model == s.modelStamp && labels == s.labelStamp &&
-		f.Profile.Fingerprint() == s.profileFP
-}
-
-func labelStampOf(f models.Folder) (fileStamp, bool) {
-	if f.LabelFile == "" {
-		return fileStamp{}, true
-	}
-	return stampOf(f.LabelPath())
+	stamps := stampsOf(f)
+	return f.Err == nil && stamps != nil && slices.Equal(stamps, s.stamps) && f.Profile.Fingerprint() == s.profileFP
 }
 
 func (s *session) destroy() {
@@ -170,7 +165,7 @@ func (e *Engine) hold(ctx context.Context, names []string, kind string, size int
 }
 
 // prepare returns the sessions of names, loading what is missing and
-// reloading what changed on disk once no call uses it. Caller holds e.mu.
+// reloading what changed on disk once no call runs it. Caller holds e.mu.
 func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
 	out := make([]*session, len(names))
 	for i, name := range names {
@@ -186,8 +181,8 @@ func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
 				out[i] = s
 				continue
 			}
-			if e.inUse > 0 {
-				for e.inUse > 0 {
+			if s.calls > 0 {
+				for s.calls > 0 {
 					e.idle.Wait()
 				}
 				// The wait let an unload or another call change the sessions.
@@ -245,8 +240,7 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 	start := time.Now()
 	s := &session{kind: f.Kind, scale: f.Scale, profile: f.Profile, profileFP: f.Profile.Fingerprint()}
 	// Before the reads: a write landing during the load then reloads.
-	s.modelStamp, _ = stampOf(f.ModelPath())
-	s.labelStamp, _ = labelStampOf(f)
+	s.stamps = stampsOf(f)
 	var labels []worker.Label
 	if f.Kind == worker.KindTagger {
 		if labels, err = models.ReadLabels(f.LabelPath(), f.Profile); err != nil {
@@ -365,10 +359,13 @@ func (e *Engine) release(run []*session) {
 	})
 }
 
+// ReleaseIdle does not wait for a load, which holds e.mu.
 func (e *Engine) ReleaseIdle(after time.Duration) bool {
-	e.mu.Lock()
+	if !e.mu.TryLock() {
+		return false
+	}
 	defer e.mu.Unlock()
-	if e.inUse > 0 || len(e.sessions) == 0 || time.Since(e.lastUsed) < after {
+	if e.inUse > 0 || time.Since(e.lastUsed) < after {
 		return false
 	}
 	e.teardownLocked()
