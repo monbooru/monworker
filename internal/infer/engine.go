@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,18 +53,17 @@ func New(cfg Config) *Engine {
 }
 
 type session struct {
-	kind      string
-	scale     int
-	stamps    []fileStamp
-	profileFP string
-	s         *ort.DynamicAdvancedSession
-	opts      *ort.SessionOptions
-	cleanup   func()
-	profile   models.Profile
-	size      int
-	labels    int
-	threads   int
-	calls     int
+	kind    string
+	scale   int
+	stamps  []fileStamp
+	s       *ort.DynamicAdvancedSession
+	opts    *ort.SessionOptions
+	cleanup func()
+	profile models.Profile
+	size    int
+	labels  int
+	threads int
+	calls   int
 }
 
 type fileStamp struct {
@@ -89,7 +89,7 @@ func (s *session) fresh(f models.Folder) bool {
 		return false
 	}
 	stamps := stampsOf(f)
-	return f.Err == nil && stamps != nil && slices.Equal(stamps, s.stamps) && f.Profile.Fingerprint() == s.profileFP
+	return f.Err == nil && stamps != nil && slices.Equal(stamps, s.stamps) && reflect.DeepEqual(f.Profile, s.profile)
 }
 
 func (s *session) destroy() {
@@ -239,7 +239,7 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 		return nil, err
 	}
 	start := time.Now()
-	s := &session{kind: f.Kind, scale: f.Scale, profile: f.Profile, profileFP: f.Profile.Fingerprint()}
+	s := &session{kind: f.Kind, scale: f.Scale, profile: f.Profile}
 	// Before the reads: a write landing during the load then reloads.
 	s.stamps = stampsOf(f)
 	var labels []worker.Label
@@ -249,31 +249,22 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 		}
 	}
 	s.labels = len(labels)
-	inputs, outputs, err := ort.GetInputOutputInfo(f.ModelPath())
+	// Not ONNX Runtime's own reading, which builds a whole session for it.
+	input, outputs, err := models.Ports(f.ModelPath())
 	if err != nil {
 		return nil, fmt.Errorf("inspect the onnx model: %w", err)
-	}
-	if len(inputs) == 0 || len(outputs) == 0 {
-		return nil, fmt.Errorf("the onnx model has no input or output")
 	}
 	outIdx := f.Profile.OutputIndex
 	if outIdx < 0 || outIdx >= len(outputs) {
 		return nil, fmt.Errorf("profile output_index %d out of range (have %d)", outIdx, len(outputs))
 	}
-	if f.Kind == worker.KindUpscaler {
-		if s.size, err = models.UpscaleSide(inputs[0].Dimensions, f.Profile); err != nil {
+	if f.Kind == worker.KindTagger {
+		if err := checkLabelWidth(outputs[outIdx].Dims, len(labels)); err != nil {
 			return nil, err
 		}
-	} else {
-		if err := checkLabelWidth(outputs[outIdx].Dimensions, len(labels)); err != nil {
-			return nil, err
-		}
-		s.size = f.Profile.InputSize
-		if s.size == 0 {
-			if s.size = models.InputSize(inputs[0].Dimensions, f.Profile.Layout); s.size <= 0 {
-				return nil, fmt.Errorf("cannot infer the input size from dimensions %v", inputs[0].Dimensions)
-			}
-		}
+	}
+	if s.size, err = f.InputSide(); err != nil {
+		return nil, err
 	}
 	workers := sessionWorkers(e.cfg.Provider, e.cfg.Slots, s.size)
 	s.threads = max(1, e.cfg.Threads/workers)
@@ -314,7 +305,7 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 	if e.cfg.Provider == "directml" {
 		newSession = newDirectMLSession
 	}
-	if s.s, err = newSession(f.ModelPath(), []string{inputs[0].Name}, []string{outputs[outIdx].Name}, s.opts); err != nil {
+	if s.s, err = newSession(f.ModelPath(), []string{input.Name}, []string{outputs[outIdx].Name}, s.opts); err != nil {
 		return nil, fmt.Errorf("create the ort session: %w", err)
 	}
 	logx.Infof("infer: %s loaded on %s in %s (%d px, %d %s at once, %d %s each)", f.Name, strings.ToUpper(e.cfg.Provider),
@@ -410,10 +401,8 @@ func (e *Engine) Status() ipc.Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return ipc.Status{
-		Loaded:   slices.Sorted(maps.Keys(e.sessions)),
-		Provider: e.cfg.Provider,
-		InUse:    e.inUse > 0,
-		LastUsed: e.lastUsed,
+		Loaded: slices.Sorted(maps.Keys(e.sessions)),
+		InUse:  e.inUse > 0,
 	}
 }
 
@@ -434,7 +423,7 @@ func sessionWorkers(provider string, parallel, inputSize int) int {
 	return max(1, parallel*refSize*refSize/(inputSize*inputSize))
 }
 
-func checkLabelWidth(dims ort.Shape, n int) error {
+func checkLabelWidth(dims []int64, n int) error {
 	if len(dims) == 0 {
 		return nil
 	}

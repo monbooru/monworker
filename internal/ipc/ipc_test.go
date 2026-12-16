@@ -227,7 +227,7 @@ func TestAReleaseLeavesACallInFlightAlone(t *testing.T) {
 
 func TestStatusWhileBusyAsksTheChild(t *testing.T) {
 	h := fakeHandler{started: make(chan struct{})}
-	c := &Child{cmd: &exec.Cmd{}, conn: served(t, h), Provider: "cpu"}
+	c := &Child{cmd: &exec.Cmd{}, conn: served(t, h)}
 	ctx, cancel := context.WithCancel(context.Background())
 	slow := make(chan struct{})
 	go func() {
@@ -248,12 +248,12 @@ func TestStatusWhileBusyKeepsTheSnapshotWhenTheChildIsSilent(t *testing.T) {
 	t.Cleanup(func() { _ = front.Close(); _ = child.Close() })
 	go func() { _, _ = io.Copy(io.Discard, child) }()
 	c := &Child{cmd: &exec.Cmd{}, conn: NewConn(front)}
-	c.lastStatus.Store(&Status{Loaded: []string{"m"}, Provider: "cuda"})
+	c.lastStatus.Store(&Status{Loaded: []string{"m"}})
 	c.inFlight.Add(1)
 	defer c.inFlight.Add(-1)
 	start := time.Now()
 	st := c.Status()
-	if !st.InUse || !slices.Equal(st.Loaded, []string{"m"}) || st.Provider != "cuda" {
+	if !st.InUse || !slices.Equal(st.Loaded, []string{"m"}) {
 		t.Errorf("status of a silent child: %+v, want the snapshot in use", st)
 	}
 	if d := time.Since(start); d > 3*statusTimeout {

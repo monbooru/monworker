@@ -373,6 +373,20 @@ func TestAFailedUpscaleSaysWhy(t *testing.T) {
 	}
 }
 
+func TestAnUpscaleThatCannotKeepItsResultRunsNoTile(t *testing.T) {
+	b := &fakeBackend{}
+	c, _ := newUpscaler(t, b, func(s *Server) { s.upscales.dir = filepath.Join(os.DevNull, "results") })
+	_, frame := picture(t, 4, 4)
+	job, err := c.Upscale(context.Background(), worker.UpscaleRequest{Model: "up"}, frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until(t, "it fails", func() bool { return progress(t, c, job.ID).Error != "" })
+	if len(b.tiles) != 0 {
+		t.Errorf("%d tiles ran", len(b.tiles))
+	}
+}
+
 func TestAnUpscalerInstallsThroughTheReceiveRouteAndRuns(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	was := registry.Kept

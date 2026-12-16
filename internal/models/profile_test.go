@@ -180,22 +180,6 @@ func TestResolveProfile_SidecarBlackFillOverridesStock(t *testing.T) {
 	}
 }
 
-func TestProfileFingerprint_Stable(t *testing.T) {
-	a := wd14Profile
-	a.Name = "x"
-	b := wd14Profile
-	b.Name = "y"
-	if a.Fingerprint() != b.Fingerprint() {
-		t.Errorf("Name field leaks into fingerprint")
-	}
-
-	c := wd14Profile
-	c.Activation = "logits"
-	if a.Fingerprint() == c.Fingerprint() {
-		t.Errorf("Activation change must change fingerprint")
-	}
-}
-
 func TestProfileValidate_NamesTheBadAxis(t *testing.T) {
 	cases := []struct {
 		set  func(*Profile)

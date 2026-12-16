@@ -40,7 +40,6 @@ type Child struct {
 	closed     bool
 	lastStatus atomic.Pointer[Status]
 	said       lastLine
-	Provider   string
 }
 
 type lastLine struct {
@@ -346,7 +345,7 @@ const statusTimeout = time.Second
 // snapshot, one not running reports nothing loaded. It waits for no lock: a
 // start or a stop holds c.mu as long as the calls in flight run.
 func (c *Child) Status() Status {
-	snap := Status{Provider: cmp.Or(c.Provider, "cpu")}
+	var snap Status
 	if last := c.lastStatus.Load(); last != nil {
 		snap = *last
 	}

@@ -69,10 +69,8 @@ type UpscaleResponse struct {
 }
 
 type Status struct {
-	Loaded   []string
-	Provider string
-	InUse    bool
-	LastUsed time.Time
+	Loaded []string
+	InUse  bool
 }
 
 type Request struct {

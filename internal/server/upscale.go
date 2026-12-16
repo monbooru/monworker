@@ -179,6 +179,9 @@ func (s *Server) upscale(ctx context.Context, id, model string, t tiler, interac
 		return err
 	}
 	defer turn.done()
+	if err := os.MkdirAll(s.upscales.dir, 0o700); err != nil {
+		return err
+	}
 	out := image.NewRGBA(image.Rect(0, 0, t.width*t.scale, t.height*t.scale))
 	tiles := t.tiles()
 	for i, at := range tiles {
@@ -205,16 +208,11 @@ func (s *Server) upscaleTile(ctx context.Context, req ipc.UpscaleRequest, intera
 		return nil, err
 	}
 	defer s.queue.done()
-	s.calls.Add(1)
-	defer s.calls.Add(-1)
 	resp, err := s.backend.Upscale(ctx, req)
 	return resp.Pix, err
 }
 
 func writePNG(path string, img image.Image) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	f, err := os.Create(path)
 	if err != nil {
 		return err

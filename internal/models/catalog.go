@@ -63,12 +63,9 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 	return e, true
 }
 
-// KindOf is the kind and the scale name's model.json gives; a folder without
-// one is a tagger.
-func KindOf(modelsDir, name string) (kind string, scale int) {
-	doc := modelDoc(modelsDir, name)
-	return doc.Kind, doc.Scale
-}
+// KindOf is the kind name's model.json gives; a folder without one is a
+// tagger.
+func KindOf(modelsDir, name string) string { return modelDoc(modelsDir, name).Kind }
 
 func modelDoc(modelsDir, name string) worker.ModelFile {
 	var doc worker.ModelFile

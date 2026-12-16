@@ -1,8 +1,6 @@
 package models
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,15 +43,6 @@ type Profile struct {
 	CategoryMap map[string]string `json:"category_map,omitempty"`
 	// Camie's second output, the refined head, is its production one.
 	OutputIndex int `json:"output_index,omitempty"`
-}
-
-func (p Profile) Fingerprint() string {
-	data, err := json.Marshal(p)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:8])
 }
 
 type axisValue struct {
@@ -282,8 +271,4 @@ func SidecarProfileFields(modelPath, taggerName string) []string {
 		}
 	}
 	return out
-}
-
-func ProfileExportDoc(p Profile) ([]byte, error) {
-	return json.MarshalIndent(profileDoc{Version: profileSchemaVersion, Profile: p}, "", "  ")
 }

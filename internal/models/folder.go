@@ -101,7 +101,7 @@ func SweepFolder(dir string) {
 // OwnTagger reports whether the folder name of dir is a tagger of the
 // operator's: one with a label file that came with no registry file.
 func OwnTagger(dir, name string) bool {
-	if kind, _ := KindOf(dir, name); registry.Kept.Has(name) || kind != worker.KindTagger {
+	if registry.Kept.Has(name) || KindOf(dir, name) != worker.KindTagger {
 		return false
 	}
 	_, labels := listFiles(filepath.Join(dir, name))
@@ -231,16 +231,16 @@ func (f Folder) InputSide() (int, error) {
 		}
 		return f.modelSide()
 	}
-	dims, err := InputDims(f.ModelPath())
+	input, _, err := Ports(f.ModelPath())
 	if err != nil {
 		return 0, fmt.Errorf("inspect %s: %w", f.ModelFile, err)
 	}
-	return UpscaleSide(dims, f.Profile)
+	return upscaleSide(input.Dims, f.Profile)
 }
 
-// UpscaleSide is the side of an upscaler's tiles, TilePad included.
-func UpscaleSide(dims []int64, p Profile) (int, error) {
-	side := cmp.Or(InputSize(dims, p.Layout), p.InputSize)
+// upscaleSide is the side of an upscaler's tiles, TilePad included.
+func upscaleSide(dims []int64, p Profile) (int, error) {
+	side := cmp.Or(inputSize(dims, p.Layout), p.InputSize)
 	if side <= 2*TilePad {
 		return 0, fmt.Errorf("an input of %d px: an upscaler's tile is more than %d", side, 2*TilePad)
 	}
@@ -256,13 +256,13 @@ func (f Folder) modelSide() (int, error) {
 	if size, ok := sides.Load(key); ok {
 		return size.(int), nil
 	}
-	dims, err := InputDims(f.ModelPath())
+	input, _, err := Ports(f.ModelPath())
 	if err != nil {
 		return 0, fmt.Errorf("inspect %s: %w", f.ModelFile, err)
 	}
-	size := InputSize(dims, f.Profile.Layout)
+	size := inputSize(input.Dims, f.Profile.Layout)
 	if size <= 0 {
-		return 0, fmt.Errorf("cannot infer the input size from dimensions %v", dims)
+		return 0, fmt.Errorf("cannot infer the input size from dimensions %v", input.Dims)
 	}
 	sides.Store(key, size)
 	return size, nil
@@ -289,7 +289,8 @@ func (f Folder) Labels(modelsDir string) (worker.Labels, error) {
 		return worker.Labels{}, fmt.Errorf("read %s: %w", f.LabelFile, err)
 	}
 	profile, _ := json.Marshal(f.Profile)
-	key := labelsKey{fi.Size(), fi.ModTime(), string(profile), stockStamp(modelsDir, f.Name, stockDispatch)}
+	mappings, _, _ := stockFile(modelsDir, f.Name, stockDispatch)
+	key := labelsKey{fi.Size(), fi.ModTime(), string(profile), string(mappings)}
 	if held, ok := labelsByPath.Load(f.LabelPath()); ok && held.(heldLabels).key == key {
 		return held.(heldLabels).labels, nil
 	}
@@ -307,22 +308,6 @@ func (f Folder) Labels(modelsDir string) (worker.Labels, error) {
 	out.ETag = etagOf(out)
 	labelsByPath.Store(f.LabelPath(), heldLabels{key, out})
 	return out, nil
-}
-
-func stockStamp(modelsDir, name, file string) string {
-	if registry.Kept.Has(name) {
-		data, _ := registry.Kept.File(name, file)
-		sum := sha256.Sum256(data)
-		return "received " + hex.EncodeToString(sum[:])
-	}
-	if registry.Embeds(name) {
-		return "embedded"
-	}
-	fi, err := os.Stat(filepath.Join(modelsDir, name, file))
-	if err != nil {
-		return ""
-	}
-	return fmt.Sprint(fi.Size(), fi.ModTime().UnixNano())
 }
 
 var labelsByPath sync.Map

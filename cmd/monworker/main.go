@@ -77,7 +77,7 @@ func run(cfg config.Config) error {
 	models.Sweep(cfg.Models)
 	registryFile := filepath.Join(filepath.Dir(cfg.File), "monworker-registry.json")
 	registry.Kept = registry.NewReceived(registryFile, manifest.Key())
-	child := &ipc.Child{Provider: cfg.Provider, Args: []string{"child",
+	child := &ipc.Child{Args: []string{"child",
 		"--models", cfg.Models, "--cache", cfg.Cache, "--registry", registryFile, "--provider", cfg.Provider,
 		"--threads", strconv.Itoa(cfg.Threads), "--slots", strconv.Itoa(cfg.Parallel)}}
 	defer child.Close()

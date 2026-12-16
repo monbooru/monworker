@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"github.com/monbooru/monworker/internal/config"
@@ -45,7 +44,6 @@ type Server struct {
 	store    *config.Store
 	digests  *models.Digests
 	queue    *queue
-	calls    atomic.Int32
 	use      *modelUse
 	upscales *upscales
 	ctx      context.Context
@@ -135,7 +133,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		info.Tasks = append(info.Tasks, worker.TaskUpscale)
 	}
 	for _, name := range st.Loaded {
-		if kind, _ := models.KindOf(s.cfg.Models, name); asked(kind) {
+		if asked(models.KindOf(s.cfg.Models, name)) {
 			info.Loaded = append(info.Loaded, name)
 		}
 	}
@@ -232,9 +230,7 @@ func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 	if err := s.queue.admit(ctx, req.Priority == worker.PriorityInteractive); err != nil {
 		return
 	}
-	s.calls.Add(1)
 	resp, err := s.backend.Run(ctx, ipc.RunRequest{Models: req.Models, Size: req.Frames.Size, Frames: frames})
-	s.calls.Add(-1)
 	s.queue.done()
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -295,7 +291,7 @@ func (s *Server) Idle(ctx context.Context, idle time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if s.calls.Load() == 0 && s.backend.ReleaseIdle(idle) {
+			if s.backend.ReleaseIdle(idle) {
 				logx.Infof("infer: models unloaded after %s idle", idle)
 			}
 		}
