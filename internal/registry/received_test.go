@@ -450,3 +450,20 @@ func TestATaggerTakesTheNameOfAWithdrawnUpscaler(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUpscalersSumsNameEveryPluginItCameWith(t *testing.T) {
+	s := newSigner(t)
+	r := registry.NewReceived(filepath.Join(t.TempDir(), "r.json"), s.pub)
+	want := map[string]string{}
+	for hour, plugin := range []string{"z", "a"} {
+		file := declares(2+2*hour, "up")
+		if err := r.Accept(s.bundle(t, day.Add(time.Duration(hour)*time.Hour), map[string]string{"plugins/" + plugin + ".json": file})); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(file))
+		want[plugin+".json"] = hex.EncodeToString(sum[:])
+	}
+	if got := r.Sums("up"); !maps.Equal(got, want) {
+		t.Errorf("sums = %v, want %v", got, want)
+	}
+}

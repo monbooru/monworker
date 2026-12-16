@@ -59,7 +59,8 @@ type keptFile struct {
 }
 
 // upscaler is a received one as the plugin file that came last declares it,
-// listed while a plugin that declares it is not withdrawn.
+// with the sums of every plugin file it came with, listed while one of these
+// plugins is not withdrawn.
 type upscaler struct {
 	doc    []byte
 	sums   map[string]string
@@ -189,8 +190,12 @@ func (r *Received) resolve(k keptFile, m manifest.Manifest) map[string]upscaler 
 			u := out[name]
 			if u.doc == nil || its.At.After(u.at) {
 				u.doc, _ = json.Marshal(declared(plugin, b.Files)[name])
-				u.sums, u.at = sums(b.Files), its.At
+				u.at = its.At
 			}
+			if u.sums == nil {
+				u.sums = map[string]string{}
+			}
+			maps.Copy(u.sums, sums(b.Files))
 			u.listed = u.listed || !m.IsWithdrawn(pluginsDir, plugin)
 			out[name] = u
 		}
@@ -276,6 +281,16 @@ func group(files map[string][]byte) (grouped, error) {
 		}
 	}
 	return g, nil
+}
+
+// UpscalersIn are the upscalers the plugins' files among files declare.
+func UpscalersIn(files map[string][]byte) []string {
+	g, _ := group(files)
+	var out []string
+	for _, models := range g.plugins {
+		out = slices.AppendSeq(out, maps.Keys(models))
+	}
+	return out
 }
 
 // Accept takes a bundle once its signature and files check, it is at most

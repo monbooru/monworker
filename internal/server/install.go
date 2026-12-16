@@ -202,6 +202,12 @@ func (s *Server) putRegistry(w http.ResponseWriter, r *http.Request) {
 		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, "not the registry's bundle: "+err.Error())
 		return
 	}
+	for _, name := range registry.UpscalersIn(b.Files) {
+		if models.OwnTagger(s.cfg.Models, name) {
+			contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, "a tagger's folder is named "+name+" here")
+			return
+		}
+	}
 	switch err := registry.Kept.Accept(b); {
 	case errors.Is(err, manifest.ErrOlder):
 		contract.WriteError(w, http.StatusConflict, worker.CodeOlderManifest, err.Error())

@@ -98,6 +98,16 @@ func SweepFolder(dir string) {
 	}
 }
 
+// OwnTagger reports whether the folder name of dir is a tagger of the
+// operator's: one with a label file that came with no registry file.
+func OwnTagger(dir, name string) bool {
+	if kind, _ := KindOf(dir, name); registry.Kept.Has(name) || kind != worker.KindTagger {
+		return false
+	}
+	_, labels := listFiles(filepath.Join(dir, name))
+	return len(labels) > 0
+}
+
 func Open(dir, name string) Folder {
 	f := Folder{Name: name, Dir: filepath.Join(dir, name)}
 	if err := ValidateName(name); err != nil {

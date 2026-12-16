@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -446,5 +447,30 @@ func TestTheCatalogSaysWhichFilesOfAReceivedModelDiffer(t *testing.T) {
 		if e.Name != "sent-x4" && e.Differs != nil {
 			t.Errorf("%s, which was not received, differs by %v", e.Name, e.Differs)
 		}
+	}
+}
+
+func TestAPluginsFileLeavesATaggerOfTheOperatorsAlone(t *testing.T) {
+	c, priv, dir := serveReceived(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(time.Second)
+	bundle := signBundle(t, priv, at, map[string]string{"plugins/viewer.json": declared("model.onnx", "weights")})
+	mustWrite(t, filepath.Join(dir, "sent-x4", "model.onnx"), string(onnxtest.Upscaler(4, 88)))
+	mustWrite(t, filepath.Join(dir, "sent-x4", "tags.csv"), sentLabels)
+	if status, code := statusOf(c.PutRegistry(ctx, bundle)); status != http.StatusBadRequest || code != worker.CodeBadRequest {
+		t.Errorf("a plugin's file over a tagger: %d %s", status, code)
+	}
+	if m := readyModel(t, c, "sent-x4"); m.Kind != worker.KindTagger || m.Labels != 2 {
+		t.Errorf("the tagger = %+v", m)
+	}
+	if err := os.Remove(filepath.Join(dir, "sent-x4", "tags.csv")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutRegistry(ctx, bundle); err != nil {
+		t.Errorf("over a folder with no labels, no tagger: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "sent-x4", "tags.csv"), sentLabels)
+	if err := c.PutRegistry(ctx, bundle); err != nil {
+		t.Errorf("over the upscaler it became: %v", err)
 	}
 }
