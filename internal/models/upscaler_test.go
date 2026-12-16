@@ -31,7 +31,7 @@ const x4 = `{"version": 1, "kind": "upscaler", "scale": 4}`
 func TestAnUpscalerNeedsNoLabelFile(t *testing.T) {
 	dir := t.TempDir()
 	f := installUpscaler(t, dir, "up", x4, onnxtest.Upscaler(4, 0), nil)
-	m := f.Describe(dir, "d1")
+	m := f.Describe(dir, "d1", nil)
 	want := `{"name":"up","kind":"upscaler","scale":4,"digest":"d1","model_file":"model.onnx","input":{"size":576,"fill":[255,255,255]},"labels":0,` +
 		`"profile":{"input_size":576,"layout":"nchw","channels":"rgb","normalize":"div255","fill_color":[255,255,255]},"ready":true}`
 	if got, _ := json.Marshal(m); string(got) != want {
@@ -46,7 +46,7 @@ func TestAnUpscalerNeedsNoLabelFile(t *testing.T) {
 	d := NewDigests("")
 	digest := ""
 	for deadline := time.Now().Add(5 * time.Second); digest == "" && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		digest = d.Of(f)
+		digest, _ = d.Of(f)
 	}
 	if digest == "" {
 		t.Error("the upscaler got no digest")
@@ -92,7 +92,7 @@ func TestAnUpscalersFillIsWhiteUnlessItsProfileSaysOtherwise(t *testing.T) {
 		{"stock", map[string]string{"profile_default.json": black}, [3]uint8{}},
 		{"own", map[string]string{"tagger.json": black}, [3]uint8{}},
 	} {
-		if m := installUpscaler(t, dir, tc.name, x4, onnxtest.Upscaler(4, 0), tc.others).Describe(dir, "d"); m.Input.Fill != tc.want || !m.Ready {
+		if m := installUpscaler(t, dir, tc.name, x4, onnxtest.Upscaler(4, 0), tc.others).Describe(dir, "d", nil); m.Input.Fill != tc.want || !m.Ready {
 			t.Errorf("%s: fill %v, ready %v, want %v", tc.name, m.Input.Fill, m.Ready, tc.want)
 		}
 	}
@@ -105,7 +105,7 @@ func TestAnUpscalerItCannotRunIsListedWithTheReason(t *testing.T) {
 		{"none", `{"version": 1, "kind": "upscaler"}`, "scale 0"},
 		{"kind", `{"version": 1, "kind": "embedder"}`, `kind "embedder"`},
 	} {
-		m := installUpscaler(t, dir, tc.name, tc.doc, onnxtest.Upscaler(4, 0), nil).Describe(dir, "")
+		m := installUpscaler(t, dir, tc.name, tc.doc, onnxtest.Upscaler(4, 0), nil).Describe(dir, "", nil)
 		if m.Ready || m.Kind == worker.KindTagger || !strings.Contains(m.Reason, tc.why) {
 			t.Errorf("%s: %+v", tc.name, m)
 		}

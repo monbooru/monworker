@@ -151,7 +151,8 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 		if !asked(f.Kind) {
 			continue
 		}
-		out = append(out, f.Describe(s.cfg.Models, s.digests.Of(f)))
+		digest, err := s.digests.Of(f)
+		out = append(out, f.Describe(s.cfg.Models, digest, err))
 	}
 	contract.WriteJSON(w, http.StatusOK, out)
 }

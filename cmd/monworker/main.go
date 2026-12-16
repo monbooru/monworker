@@ -79,7 +79,7 @@ func run(cfg config.Config) error {
 	// The weights are read now rather than on monbooru's first listing,
 	// which would find every model not ready yet.
 	for _, f := range models.Scan(cfg.Models) {
-		digests.Of(f)
+		_, _ = digests.Of(f)
 	}
 
 	ln, err := net.Listen("tcp", cfg.Listen)

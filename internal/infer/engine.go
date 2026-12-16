@@ -61,6 +61,7 @@ type session struct {
 	cleanup   func()
 	profile   models.Profile
 	size      int
+	labels    int
 	threads   int
 	calls     int
 }
@@ -247,6 +248,7 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 			return nil, fmt.Errorf("read %s: %w", f.LabelFile, err)
 		}
 	}
+	s.labels = len(labels)
 	inputs, outputs, err := ort.GetInputOutputInfo(f.ModelPath())
 	if err != nil {
 		return nil, fmt.Errorf("inspect the onnx model: %w", err)
@@ -475,6 +477,10 @@ func (s *session) run(frame []byte, read func(shape ort.Shape, data []float32) e
 func infer(s *session, frame []byte) ([]float32, error) {
 	var out []float32
 	err := s.run(frame, func(_ ort.Shape, data []float32) error {
+		// An output that declares no width was not checked at the load.
+		if len(data) != s.labels {
+			return fmt.Errorf("%d labels for %d outputs", s.labels, len(data))
+		}
 		out = s.scores(data)
 		return nil
 	})

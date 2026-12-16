@@ -92,15 +92,15 @@ func installModel(t *testing.T, dir, name, labels, sidecar string) Folder {
 func TestDescribeReadsTheSizeTheProfileGives(t *testing.T) {
 	dir := t.TempDir()
 	f := installModel(t, dir, "small", "id,name,category\n0,a,0\n1,b,4\n", `{"version": 1, "profile": {"input_size": 64}}`)
-	m := f.Describe(dir, "d1")
+	m := f.Describe(dir, "d1", nil)
 	if !m.Ready || m.Input.Size != 64 || m.Input.Fill != [3]uint8{255, 255, 255} || m.Labels != 2 || m.Digest != "d1" || m.LabelsETag == "" {
 		t.Errorf("model = %+v", m)
 	}
-	if m := f.Describe(dir, ""); m.Ready || m.Reason == "" {
+	if m := f.Describe(dir, "", nil); m.Ready || m.Reason == "" {
 		t.Errorf("without a digest yet: %+v", m)
 	}
 	broken := installModel(t, dir, "broken", "id,name,category\n0,a,0\n", "")
-	if m := broken.Describe(dir, "d2"); m.Ready || !strings.Contains(m.Reason, "model.onnx") {
+	if m := broken.Describe(dir, "d2", nil); m.Ready || !strings.Contains(m.Reason, "model.onnx") {
 		t.Errorf("an unreadable model: %+v", m)
 	}
 }
@@ -168,7 +168,7 @@ func digestOf(t *testing.T, d *Digests, f Folder) string {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if s := d.Of(f); s != "" {
+		if s, _ := d.Of(f); s != "" {
 			return s
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -186,7 +186,7 @@ func TestDigestFollowsTheBytesAndSurvivesARestart(t *testing.T) {
 		t.Fatalf("the sums were not kept: %v", err)
 	}
 	again := NewDigests(cache)
-	if got := again.Of(f); got != first {
+	if got, _ := again.Of(f); got != first {
 		t.Errorf("after a restart the digest is %q, want %q at once", got, first)
 	}
 	later := time.Now().Add(time.Minute)

@@ -116,6 +116,10 @@ func eachField(r io.ReaderAt, start, end int64, fn func(pbField) error) error {
 			return err
 		}
 		f := pbField{num: int(key >> 3), wire: int(key & 7), start: next}
+		// No field is number 0, which a run of zeros would read as for ever.
+		if f.num == 0 {
+			return errBadProto
+		}
 		switch f.wire {
 		case 0:
 			f.val, f.end, err = readVarint(r, next)

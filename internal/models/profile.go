@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/logx"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
@@ -160,7 +162,11 @@ func heuristicProfile(tagsFile string) *Profile {
 	if !ok {
 		return nil
 	}
-	p, ok := parseStockProfile("", name)
+	data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, stockProfile))
+	if err != nil {
+		return nil
+	}
+	p, ok := parseProfileDoc(data, "embedded "+name)
 	if !ok {
 		return nil
 	}

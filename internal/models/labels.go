@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -19,6 +20,14 @@ import (
 // file has them, the caller's to normalise; a channel the file leaves out
 // has an empty name.
 func ReadLabels(path string, profile Profile) ([]worker.Label, error) {
+	labels, err := readLabels(path, profile)
+	if err == nil && len(labels) == 0 {
+		err = errors.New("no label in it")
+	}
+	return labels, err
+}
+
+func readLabels(path string, profile Profile) ([]worker.Label, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err

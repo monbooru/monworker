@@ -45,3 +45,11 @@ func TestReadLabelsRefusesAJSONFileItCannotPlace(t *testing.T) {
 		}
 	}
 }
+
+func TestALabelFileWithoutALabelIsAnError(t *testing.T) {
+	for _, body := range []string{"Access to model g is restricted.", "id,name,category\n"} {
+		if got, err := ReadLabels(writeLabelFile(t, "tags.csv", body), Profile{LabelFormat: "csv"}); err == nil {
+			t.Errorf("%q: %v", body, got)
+		}
+	}
+}

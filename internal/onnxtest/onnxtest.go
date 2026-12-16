@@ -51,21 +51,26 @@ func Upscaler(scale int, side int64) []byte {
 func output(name string, dims ...int64) message {
 	var shape message
 	for _, d := range dims {
-		shape = shape.bytes(1, message{}.number(1, d))
+		dim := message{}.number(1, d)
+		if d == 0 {
+			dim = message{}.text(2, "n")
+		}
+		shape = shape.bytes(1, dim)
 	}
 	return message{}.text(1, name).bytes(2, message{}.bytes(1, message{}.number(1, 1).bytes(2, shape)))
 }
 
 // Tagger is a model whose three scores are the mean of each channel of a side
-// px square; its second output is their double.
-func Tagger(side int64) []byte {
+// px square; its second output is their double. Both declare width outputs, or
+// no width at 0.
+func Tagger(side, width int64) []byte {
 	graph := message{}.
 		bytes(1, message{}.text(1, "input").text(2, "mean").text(4, "GlobalAveragePool")).
 		bytes(1, message{}.text(1, "mean").text(2, "scores").text(4, "Flatten")).
 		bytes(1, message{}.text(1, "scores").text(1, "scores").text(2, "double").text(4, "Add")).
 		text(2, "tagger").
 		bytes(11, tensorInfo("input", side)).
-		bytes(12, output("scores", 1, 3)).
-		bytes(12, output("double", 1, 3))
+		bytes(12, output("scores", 1, width)).
+		bytes(12, output("double", 1, width))
 	return message{}.number(1, 4).bytes(7, graph).bytes(8, message{}.number(2, 9))
 }

@@ -167,7 +167,7 @@ func (c catalogEntry) hostCommand() string {
 	}
 	steps := []string{"mkdir -p " + shellSingleQuote(c.Name)}
 	for _, f := range c.Files {
-		steps = append(steps, "curl -L "+auth+"-o "+shellSingleQuote(c.Name+"/"+f.Filename)+" "+shellSingleQuote(f.URL))
+		steps = append(steps, "curl -fL "+auth+"-o "+shellSingleQuote(c.Name+"/"+f.Filename)+" "+shellSingleQuote(f.URL))
 	}
 	return strings.Join(steps, " && \\\n")
 }

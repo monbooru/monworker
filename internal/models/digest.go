@@ -25,6 +25,8 @@ type Digests struct {
 	path string
 	sums map[string]fileSum
 	busy map[string]bool
+	// failed is why the last read of a folder's files ended, by folder.
+	failed map[string]error
 }
 
 type fileSum struct {
@@ -35,7 +37,7 @@ type fileSum struct {
 
 // NewDigests keeps its sums in path; an empty path keeps them in memory.
 func NewDigests(path string) *Digests {
-	d := &Digests{path: path, sums: map[string]fileSum{}, busy: map[string]bool{}}
+	d := &Digests{path: path, sums: map[string]fileSum{}, busy: map[string]bool{}, failed: map[string]error{}}
 	if path != "" {
 		if data, err := os.ReadFile(path); err == nil {
 			if err := json.Unmarshal(data, &d.sums); err != nil {
@@ -48,10 +50,11 @@ func NewDigests(path string) *Digests {
 }
 
 // Of returns f's digest, or "" while its files are hashed in the
-// background; call it again to read the result.
-func (d *Digests) Of(f Folder) string {
+// background; call it again to read the result. The error is of a file that
+// cannot be read.
+func (d *Digests) Of(f Folder) (string, error) {
 	if f.Err != nil {
-		return ""
+		return "", nil
 	}
 	files := f.Files()
 	d.mu.Lock()
@@ -61,7 +64,7 @@ func (d *Digests) Of(f Folder) string {
 	for _, p := range files {
 		fi, err := os.Stat(p)
 		if err != nil {
-			return ""
+			return "", err
 		}
 		sum := d.known(p, fi)
 		if sum == "" {
@@ -75,7 +78,7 @@ func (d *Digests) Of(f Folder) string {
 			d.busy[f.Dir] = true
 			go d.hash(f.Dir, stale)
 		}
-		return ""
+		return "", d.failed[f.Dir]
 	}
 	h := sha256.New()
 	for _, s := range sums {
@@ -83,7 +86,7 @@ func (d *Digests) Of(f Folder) string {
 	}
 	profile, _ := json.Marshal(f.Profile)
 	h.Write(profile)
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // known is the sum kept of the file fi describes at path, empty when it was
@@ -161,21 +164,26 @@ func (d *Digests) Note(path, sum string) {
 }
 
 func (d *Digests) hash(dir string, files []string) {
-	defer func() {
-		d.mu.Lock()
-		delete(d.busy, dir)
-		d.mu.Unlock()
-	}()
+	err := d.hashAll(files)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err != nil && d.failed[dir] == nil {
+		logx.Warnf("models: %v", err)
+	}
+	d.failed[dir] = err
+	delete(d.busy, dir)
+}
+
+func (d *Digests) hashAll(files []string) error {
 	for _, p := range files {
 		fi, err := os.Stat(p)
 		if err != nil {
-			return
+			return err
 		}
 		start := time.Now()
 		sum, err := hashFile(p)
 		if err != nil {
-			logx.Warnf("models: hash %s: %v", p, err)
-			return
+			return err
 		}
 		if fi.Size() > 64<<20 {
 			logx.Infof("models: read %s in %s", p, time.Since(start).Round(time.Millisecond))
@@ -185,6 +193,7 @@ func (d *Digests) hash(dir string, files []string) {
 		d.mu.Unlock()
 	}
 	d.save()
+	return nil
 }
 
 func (d *Digests) save() {

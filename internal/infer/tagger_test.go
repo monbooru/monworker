@@ -33,7 +33,7 @@ func sidecar(more string) string {
 
 func installTagger(t *testing.T, dir, name, labels, more string) {
 	t.Helper()
-	writeFile(t, filepath.Join(dir, name, "model.onnx"), string(onnxtest.Tagger(8)))
+	writeFile(t, filepath.Join(dir, name, "model.onnx"), string(onnxtest.Tagger(8, 3)))
 	writeFile(t, filepath.Join(dir, name, "tags.csv"), labels)
 	writeFile(t, filepath.Join(dir, name, "tagger.json"), sidecar(more))
 }
@@ -156,6 +156,11 @@ func TestLabelsThatDoNotFitTheOutputAreRefused(t *testing.T) {
 	}
 	if !e.ReleaseIdle(0) {
 		t.Error("the runtime is kept after the only load failed")
+	}
+	writeFile(t, filepath.Join(dir, "m", "model.onnx"), string(onnxtest.Tagger(8, 0)))
+	resp, err := e.Run(context.Background(), ipc.RunRequest{Models: []string{"m"}, Size: 8, Frames: [][]byte{orange(8)}})
+	if err == nil && resp.Results[0][0].Err == "" {
+		t.Errorf("4 labels over 3 outputs of no declared width: %+v", resp)
 	}
 }
 

@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,11 +55,13 @@ func TestONNXInputDimsSkipsInitializersAndReadsUnnamedAsMinusOne(t *testing.T) {
 
 func TestONNXInputDimsRefusesAFileThatIsNoModel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "model.onnx")
-	if err := os.WriteFile(path, []byte("dummy"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if dims, err := InputDims(path); err == nil {
-		t.Errorf("dims = %v, want an error", dims)
+	for _, body := range [][]byte{[]byte("dummy"), make([]byte, 8)} {
+		if err := os.WriteFile(path, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if dims, err := InputDims(path); !errors.Is(err, errBadProto) {
+			t.Errorf("%q: dims = %v, %v, want %v", body, dims, err, errBadProto)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package models
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func TestAnEmbeddedTaggersFolderDoesNotReplaceItsStockFiles(t *testing.T) {
 
 func TestTheCatalogsCommandQuotesAndAuthenticates(t *testing.T) {
 	cmd := catalogEntry(worker.CatalogEntry{Name: "g", Gated: true, Files: []worker.CatalogFile{{URL: "https://h/m.onnx?a='b'", Filename: "m.onnx"}}}).hostCommand()
-	for _, want := range []string{`-H "Authorization: Bearer $HF_TOKEN" `, `-o 'g/m.onnx' `, `'https://h/m.onnx?a='\''b'\'''`} {
+	for _, want := range []string{"curl -fL ", `-H "Authorization: Bearer $HF_TOKEN" `, `-o 'g/m.onnx' `, `'https://h/m.onnx?a='\''b'\'''`} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("%s\nlacks %s", cmd, want)
 		}
@@ -83,4 +84,36 @@ func TestTheInputSizeFollowsTheModelFile(t *testing.T) {
 			t.Errorf("side = %d, %v, want %d", got, err, side)
 		}
 	}
+}
+
+func TestWeightsThatCannotBeReadSayWhy(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("every file can be read")
+	}
+	dir := t.TempDir()
+	f := installModel(t, dir, "m", "id,name,category\n0,a,0\n", `{"version": 1, "profile": {"input_size": 8}}`)
+	if err := os.Chmod(f.ModelPath(), 0); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDigests("")
+	reason := func(want string) {
+		t.Helper()
+		var got string
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			digest, err := d.Of(f)
+			if got = f.Describe(dir, digest, err).Reason; strings.Contains(got, want) {
+				return
+			}
+		}
+		t.Errorf("reason = %q, want %q", got, want)
+	}
+	reason("permission denied")
+	if err := os.Chmod(f.ModelPath(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = digestOf(t, d, f)
+	if err := os.Symlink("gone", f.ModelPath()+".data"); err != nil {
+		t.Fatal(err)
+	}
+	reason("no such file")
 }

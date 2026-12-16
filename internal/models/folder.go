@@ -345,7 +345,8 @@ func etagOf(l worker.Labels) string {
 	return `"` + hex.EncodeToString(h.Sum(nil)[:12]) + `"`
 }
 
-func (f Folder) Describe(modelsDir, digest string) worker.Model {
+// Describe takes what Digests.Of gives for f.
+func (f Folder) Describe(modelsDir, digest string, unread error) worker.Model {
 	m := worker.Model{Name: f.Name, Kind: cmp.Or(f.Kind, worker.KindTagger), Scale: f.Scale, ModelFile: f.ModelFile, LabelFile: f.LabelFile}
 	if f.Err != nil {
 		m.Reason = f.Err.Error()
@@ -369,6 +370,10 @@ func (f Folder) Describe(modelsDir, digest string) worker.Model {
 	m.Profile, _ = json.Marshal(f.Profile)
 	m.Sidecar = SidecarProfileFields(modelsDir, f.Name)
 	m.Digest = digest
+	if unread != nil {
+		m.Reason = unread.Error()
+		return m
+	}
 	if digest == "" {
 		m.Reason = "reading the weights"
 		return m

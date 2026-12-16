@@ -232,3 +232,22 @@ func TestOnlyAReceivedModelRunsTheFileItsEntryLists(t *testing.T) {
 		t.Errorf("the operator's own runs %s with %s", f.ModelFile, f.LabelFile)
 	}
 }
+
+func TestABareFolderKeepsTheShippedProfileOfItsLabelFile(t *testing.T) {
+	priv := useReceived(t)
+	dir := t.TempDir()
+	installModel(t, dir, "mine", "id,name,category\n0,a,0\n", "")
+	before := mustResolveProfile(t, dir, "mine", "tags.csv")
+	at := time.Now().UTC().Truncate(time.Second)
+	receiveFiles(t, priv, at, "wd-swinv2", map[string][]byte{"model.json": []byte(`{"version": 1}`), stockProfile: []byte(`{"version": 1, "profile": {"layout": "nchw"}}`)})
+	if p := mustResolveProfile(t, dir, "wd-swinv2", "tags.csv"); p.Layout != "nchw" {
+		t.Fatalf("wd-swinv2's received profile is not read: %+v", p)
+	}
+	for _, name := range []string{"mine", "wd-eva02-large-v3"} {
+		p := mustResolveProfile(t, dir, name, "tags.csv")
+		p.Name = before.Name
+		if !reflect.DeepEqual(p, before) {
+			t.Errorf("%s follows wd-swinv2's update: %+v, want %+v", name, p, before)
+		}
+	}
+}
