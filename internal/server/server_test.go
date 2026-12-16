@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -348,4 +351,29 @@ func TestRemoveForgetsThePairingAndItsToken(t *testing.T) {
 	if _, err := c.Info(context.Background()); err == nil {
 		t.Error("the removed token still opens the worker")
 	}
+}
+
+func TestAClientThatLeavesIsNoticedWhenItsLastBytesCameApart(t *testing.T) {
+	b := &fakeBackend{block: make(chan struct{})}
+	defer close(b.block)
+	var s *Server
+	c, _, _ := newWorkerWith(t, b, func(srv *Server) { s = srv })
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, _ := mw.CreateFormField("request")
+	_, _ = part.Write([]byte(`{"models":["wd"],"frames":{"format":"rgb8","size":8,"count":1}}`))
+	part, _ = mw.CreateFormFile("frames", "frames")
+	_, _ = part.Write(frames(1)[0])
+	_ = mw.Close()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(c.BaseURL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: w\r\nAuthorization: Bearer paired\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", worker.PathTag, mw.FormDataContentType(), body.Len())
+	_, _ = conn.Write(body.Bytes()[:body.Len()-2])
+	time.Sleep(50 * time.Millisecond)
+	_, _ = conn.Write(body.Bytes()[body.Len()-2:])
+	waitFor(t, "the call to start", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.calls) == 1 })
+	_ = conn.Close()
+	waitFor(t, "the call to stop", func() bool { s.queue.mu.Lock(); defer s.queue.mu.Unlock(); return s.queue.free == 2 })
 }

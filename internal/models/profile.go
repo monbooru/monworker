@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -109,7 +111,9 @@ func ResolveProfile(modelPath, taggerName, tagsFile string) (Profile, error) {
 	if heur := heuristicProfile(tagsFile); heur != nil {
 		mergeProfile(&merged, *heur)
 	}
-	merged.layer(modelPath)
+	if err := merged.layer(modelPath); err != nil {
+		return Profile{}, err
+	}
 	merged.canonicalLabelFormat()
 	if err := merged.validate(); err != nil {
 		return Profile{}, err
@@ -118,13 +122,15 @@ func ResolveProfile(modelPath, taggerName, tagsFile string) (Profile, error) {
 }
 
 // layer puts the stock profile, then the folder's own, over p.
-func (p *Profile) layer(modelPath string) {
+func (p *Profile) layer(modelPath string) error {
 	if stock, ok := parseStockProfile(modelPath, p.Name); ok {
 		mergeProfile(p, stock)
 	}
-	if sidecar, ok := parseSidecarProfile(modelPath, p.Name); ok {
+	sidecar, ok, err := parseSidecarProfile(modelPath, p.Name)
+	if ok {
 		mergeProfile(p, sidecar)
 	}
+	return err
 }
 
 // TilePad is what each side of an upscaler's tile takes from its
@@ -133,7 +139,9 @@ const TilePad = 32
 
 func resolveUpscaler(modelPath, name string) (Profile, error) {
 	p := Profile{Name: name, InputSize: 512 + 2*TilePad, Layout: "nchw", Channels: "rgb", Normalize: "div255", FillColor: &[3]uint8{0xff, 0xff, 0xff}}
-	p.layer(modelPath)
+	if err := p.layer(modelPath); err != nil {
+		return p, err
+	}
 	return p, p.checkAxes(
 		axisValue{"layout", p.Layout, []string{"nhwc", "nchw"}},
 		axisValue{"channels", p.Channels, []string{"rgb", "bgr"}},
@@ -166,8 +174,8 @@ func heuristicProfile(tagsFile string) *Profile {
 	if err != nil {
 		return nil
 	}
-	p, ok := parseProfileDoc(data, "embedded "+name)
-	if !ok {
+	p, ok, err := parseProfileDoc(data, "embedded "+name)
+	if !ok || err != nil {
 		return nil
 	}
 	return &p
@@ -220,16 +228,28 @@ func parseStockProfile(modelPath, taggerName string) (Profile, bool) {
 	if err != nil {
 		return Profile{}, false
 	}
-	return parseProfileDoc(data, source)
+	p, ok, err := parseProfileDoc(data, source)
+	if err != nil {
+		logx.Warnf("models: %s profile: %v", source, err)
+	}
+	return p, ok
 }
 
-func parseSidecarProfile(modelPath, taggerName string) (Profile, bool) {
+// parseSidecarProfile's error is of a file that is there and cannot be read.
+func parseSidecarProfile(modelPath, taggerName string) (Profile, bool, error) {
 	p := filepath.Join(modelPath, taggerName, "tagger.json")
 	data, err := os.ReadFile(p)
-	if err != nil {
-		return Profile{}, false
+	if errors.Is(err, fs.ErrNotExist) {
+		return Profile{}, false, nil
 	}
-	return parseProfileDoc(data, p)
+	if err != nil {
+		return Profile{}, false, err
+	}
+	profile, ok, err := parseProfileDoc(data, p)
+	if err != nil {
+		err = fmt.Errorf("tagger.json: %w", err)
+	}
+	return profile, ok, err
 }
 
 type profileDoc struct {
@@ -237,22 +257,22 @@ type profileDoc struct {
 	Profile Profile `json:"profile"`
 }
 
-func parseProfileDoc(data []byte, source string) (Profile, bool) {
+// parseProfileDoc passes over a document of another schema version.
+func parseProfileDoc(data []byte, source string) (Profile, bool, error) {
 	var doc profileDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		logx.Warnf("tagger: %s profile parse failed: %v", source, err)
-		return Profile{}, false
+		return Profile{}, false, err
 	}
 	if doc.Version != profileSchemaVersion {
-		logx.Warnf("tagger: %s profile schema version %d unsupported (want %d)", source, doc.Version, profileSchemaVersion)
-		return Profile{}, false
+		logx.Warnf("models: %s profile schema version %d unsupported (want %d)", source, doc.Version, profileSchemaVersion)
+		return Profile{}, false, nil
 	}
-	return doc.Profile, true
+	return doc.Profile, true, nil
 }
 
 func SidecarProfileFields(modelPath, taggerName string) []string {
-	sidecar, ok := parseSidecarProfile(modelPath, taggerName)
-	if !ok {
+	sidecar, ok, err := parseSidecarProfile(modelPath, taggerName)
+	if !ok || err != nil {
 		return nil
 	}
 	var out []string

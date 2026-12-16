@@ -134,7 +134,7 @@ func Open(dir, name string) Folder {
 	default:
 		p, err := ResolveProfile(dir, name, f.LabelFile)
 		if err != nil {
-			f.Err = fmt.Errorf("no inference profile: %w; add a tagger.json", err)
+			f.Err = fmt.Errorf("no inference profile: %w; fix or add a tagger.json", err)
 		}
 		f.Profile = p
 	}

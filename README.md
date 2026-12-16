@@ -71,6 +71,8 @@ services:
           devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
 ```
 
+The images run as user 1000, which has to own the two folders: create them before the first start (`mkdir models config`, then `sudo chown 1000:1000 models config` if your user is another one).
+
 The images are `latest` (CPU), `latest-cuda` (NVIDIA) and `latest-openvino` (Intel GPU). After launching it, approve the worker in monbooru under **Settings → Auto-Tagger**.
 
 | Variable | Default | |

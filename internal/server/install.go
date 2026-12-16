@@ -130,6 +130,7 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := filepath.Join(s.cfg.Models, name)
+	_, missing := os.Lstat(dir)
 	models.SweepFolder(dir)
 	path := filepath.Join(dir, file)
 	body := &cutReader{r: r.Body}
@@ -147,8 +148,9 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		// Removes only a folder left empty, the one this call made.
-		_ = os.Remove(dir)
+		if missing != nil {
+			_ = os.Remove(dir)
+		}
 		switch {
 		case errors.Is(err, errBadHash):
 			contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeBadHash, name+"/"+file+": "+err.Error())
@@ -256,16 +258,6 @@ func (s *Server) deleteModel(w http.ResponseWriter, r *http.Request) {
 	}
 	logx.Infof("models: removed %s", name)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// writable tries a file in dir, as a received one is written.
-func writable(dir string) bool {
-	f, err := os.CreateTemp(dir, ".monworker-*")
-	if err != nil {
-		return false
-	}
-	_ = f.Close()
-	return os.Remove(f.Name()) == nil
 }
 
 func freeSpace(dir string) (int64, error) {

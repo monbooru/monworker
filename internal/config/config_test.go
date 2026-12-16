@@ -36,6 +36,11 @@ func TestParseRefusesWhatCannotRun(t *testing.T) {
 			t.Errorf("%v: parsed", e)
 		}
 	}
+	for _, argv := range [][]string{{"-threads", "-1"}, {"-parallel", "-2"}, {"-idle", "-3"}, {"serve", "-provider", "cuda"}} {
+		if _, err := Parse(argv, env(nil)); err == nil {
+			t.Errorf("%v: parsed", argv)
+		}
+	}
 }
 
 func TestAMonbooruAddressWithoutASchemeIsHTTP(t *testing.T) {

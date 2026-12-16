@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -195,6 +196,9 @@ func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
 		return
 	}
+	// A client that leaves is noticed only once the body is read to its end,
+	// past the last boundary.
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
 	if name, ok := s.use.call(req.Models); !ok {
 		contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, name+" is being installed or removed")
 		return

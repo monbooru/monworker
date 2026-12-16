@@ -291,7 +291,14 @@ func TestDeleteKeepsToAFolderOfTheModelsDirectory(t *testing.T) {
 
 func TestInfoSaysTheFreeSpaceAndWhetherModelsCanBeWritten(t *testing.T) {
 	c, dir := installer(t, &fakeBackend{}, 12345)
+	long := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(dir, long, long); err != nil {
+		t.Fatal(err)
+	}
 	info, err := c.Info(context.Background())
+	if fi, _ := os.Stat(dir); runtime.GOOS != "windows" && time.Since(fi.ModTime()) < time.Minute {
+		t.Error("the info wrote in the models folder")
+	}
 	if err != nil || info.FreeBytes == nil || *info.FreeBytes != 12345 || !info.ModelsWritable {
 		t.Fatalf("info = %+v, %v", info, err)
 	}
@@ -304,5 +311,19 @@ func TestInfoSaysTheFreeSpaceAndWhetherModelsCanBeWritten(t *testing.T) {
 	})
 	if info, err = c.Info(context.Background()); err != nil || info.FreeBytes != nil || info.ModelsWritable {
 		t.Errorf("a models folder that is not there: %+v, %v", info, err)
+	}
+}
+
+func TestARefusedSendLeavesTheOperatorsEmptyFolder(t *testing.T) {
+	c, dir := installer(t, &fakeBackend{}, 1<<40)
+	link := filepath.Join(dir, "fresh")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Skip(err)
+	}
+	if status, _ := statusOf(put(c, "fresh", "model.onnx", int64(len(newWeights)), "bad weights")); status != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d", status)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Error(err)
 	}
 }

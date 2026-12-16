@@ -67,6 +67,13 @@ func run(cfg config.Config) error {
 	if err := os.MkdirAll(cfg.Models, 0o755); err != nil {
 		logx.Warnf("models: %v", err)
 	}
+	// Before anything is swept: a worker started twice leaves the first alone.
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ln.Close() }()
+	addr := ln.Addr().String()
 	models.Sweep(cfg.Models)
 	registryFile := filepath.Join(filepath.Dir(cfg.File), "monworker-registry.json")
 	registry.Kept = registry.NewReceived(registryFile, manifest.Key())
@@ -82,11 +89,6 @@ func run(cfg config.Config) error {
 		_, _ = digests.Of(f)
 	}
 
-	ln, err := net.Listen("tcp", cfg.Listen)
-	if err != nil {
-		return err
-	}
-	addr := ln.Addr().String()
 	if cfg.AddrFile != "" {
 		if err := fsx.WriteFile(cfg.AddrFile, []byte(addr)); err != nil {
 			return err
@@ -135,15 +137,18 @@ func run(cfg config.Config) error {
 }
 
 // healthcheck is the container's: 0 when the worker answers /health on
-// the port it listens on.
+// the address it listens on.
 func healthcheck(getenv func(string) string) int {
 	cfg, err := config.Parse(nil, getenv)
 	if err != nil {
 		return 1
 	}
-	_, port, _ := net.SplitHostPort(cfg.Listen)
+	host, port, _ := net.SplitHostPort(cfg.Listen)
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
 	c := &http.Client{Timeout: 3 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:" + port + "/health")
+	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + "/health")
 	if err != nil {
 		return 1
 	}

@@ -36,7 +36,10 @@ type Offer struct {
 	Poll, Retry time.Duration
 }
 
-var errDenied = errors.New("monbooru denied the pairing")
+var (
+	errDenied  = errors.New("monbooru denied the pairing")
+	errNotKept = errors.New("the approved pairing could not be kept")
+)
 
 // refusedError is monbooru's reason for a 4xx to the offer, which offering
 // again would only repeat.
@@ -71,6 +74,10 @@ func (o Offer) Run(ctx context.Context) {
 			return
 		}
 	}
+	if err := o.Store.Check(); err != nil {
+		logx.Warnf("pair: not offering this worker to %s, a pairing could not be kept: %v; give the worker's user the folder and restart it", base, err)
+		return
+	}
 	logx.Infof("pair: offering this worker to %s as %s", base, o.Name)
 	wait := retry
 	for {
@@ -82,6 +89,9 @@ func (o Offer) Run(ctx context.Context) {
 			return
 		case errors.Is(err, errDenied):
 			logx.Warnf("pair: %s denied the pairing; restart the worker to offer again", base)
+			return
+		case errors.Is(err, errNotKept):
+			logx.Warnf("pair: %v; remove the worker in monbooru, then restart it", err)
 			return
 		case errors.As(err, &refused):
 			logx.Warnf("pair: %s refused the offer: %s; restart the worker to offer again", base, refused)
@@ -99,7 +109,7 @@ func (o Offer) Run(ctx context.Context) {
 
 // known asks monbooru whether it still knows the worker by its token,
 // retrying while monbooru is down. Only a 401 is a no: a monbooru older
-// than the route answers 404, and the pairing stays.
+// than the route answers 403, and the pairing stays.
 func (o Offer) known(ctx context.Context, base, token string, retry time.Duration) bool {
 	body, _ := json.Marshal(pairing.RequestBody{
 		App: contract.AppMonworker, Label: o.Name, URL: o.Self,
@@ -170,7 +180,10 @@ func (o Offer) offer(ctx context.Context, base string, poll time.Duration) error
 		case st.Status == pairing.Denied || st.Status == pairing.Removed:
 			return errDenied
 		case st.Status == pairing.Approved && st.Token != "":
-			return o.Store.Put(config.Pairing{URL: base, Token: st.Token, PeerToken: peerToken})
+			if err := o.Store.Put(config.Pairing{URL: base, Token: st.Token, PeerToken: peerToken}); err != nil {
+				return fmt.Errorf("%w: %w", errNotKept, err)
+			}
+			return nil
 		}
 	}
 }

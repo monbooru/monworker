@@ -106,19 +106,21 @@ func TestABundleThatDoesNotCheckIsRefused(t *testing.T) {
 		want error
 	}{
 		{"a file changed", tampered, manifest.ErrNotListed},
-		{"another key", other.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`}), manifest.ErrSignature},
-		{"a withdrawn tagger", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`}, "new"), manifest.ErrWithdrawn},
+		{"another key", other.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`}), manifest.ErrSignature},
+		{"a withdrawn tagger", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`}, "new"), manifest.ErrWithdrawn},
+		{"a model.json of a later version", s.bundle(t, day, map[string]string{"taggers/wd-swinv2/model.json": `{"version":2}`}), registry.ErrNotModel},
+		{"a model.json that does not parse", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1`}), registry.ErrNotModel},
 		{"a plugin", s.bundle(t, day, map[string]string{"plugins/x.json": `{}`}), registry.ErrNotModel},
 		{"a tagger without model.json", s.bundle(t, day, map[string]string{"taggers/new/dispatch_default.json": `{}`}), registry.ErrNotModel},
 		{"a rule set", s.bundle(t, day, map[string]string{"rules/x.json": `{}`}), registry.ErrNotModel},
-		{"a path out of the folders", s.bundle(t, day, map[string]string{"plugins/../taggers/model.json": `{}`}), registry.ErrNotModel},
+		{"a path out of the folders", s.bundle(t, day, map[string]string{"plugins/../taggers/model.json": `{"version":1}`}), registry.ErrNotModel},
 		{"a plugin out of its folder", s.bundle(t, day, map[string]string{"plugins/a/up.json": declares(4, "up")}), registry.ErrNotModel},
 		{"a plugin's model named as a path", s.bundle(t, day, map[string]string{"plugins/up.json": declares(4, "../up")}), registry.ErrNotModel},
 		{"a plugin's model of another kind", s.bundle(t, day, map[string]string{"plugins/up.json": strings.Replace(declares(4, "up"), "upscaler", "tagger", 1)}), registry.ErrNotModel},
 		{"an upscaler named as a built-in tagger", s.bundle(t, day, map[string]string{"plugins/up.json": declares(4, "joytag")}), registry.ErrNotModel},
-		{"a tagger and an upscaler of one name", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`, "plugins/up.json": declares(4, "new")}), registry.ErrNotModel},
+		{"a tagger and an upscaler of one name", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`, "plugins/up.json": declares(4, "new")}), registry.ErrNotModel},
 		{"a withdrawn plugin", s.sign(t, day, map[string]string{"plugins/up.json": declares(4, "up")}, nil, manifest.Withdrawn{Kind: "plugins", Name: "up"}), manifest.ErrWithdrawn},
-		{"a file in a folder", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`, "taggers/new/a/b.json": `{}`}), registry.ErrNotModel},
+		{"a file in a folder", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`, "taggers/new/a/b.json": `{}`}), registry.ErrNotModel},
 	} {
 		if err := r.Accept(tc.b); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
@@ -132,27 +134,27 @@ func TestABundleThatDoesNotCheckIsRefused(t *testing.T) {
 func TestANewerManifestKeepsTheOtherTaggers(t *testing.T) {
 	s := newSigner(t)
 	r := registry.NewReceived(filepath.Join(t.TempDir(), "r.json"), s.pub)
-	a := map[string]string{"taggers/a/model.json": `{}`, "taggers/a/profile_default.json": `{}`}
-	b := map[string]string{"taggers/b/model.json": `{}`}
+	a := map[string]string{"taggers/a/model.json": `{"version":1}`, "taggers/a/profile_default.json": `{}`}
+	b := map[string]string{"taggers/b/model.json": `{"version":1}`}
 	if err := r.Accept(s.bundle(t, day, a)); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Accept(s.bundleListing(t, day.Add(time.Hour), b, a)); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Accept(s.bundleListing(t, day.Add(2*time.Hour), map[string]string{"taggers/a/model.json": `{"v":2}`}, b)); err != nil {
+	if err := r.Accept(s.bundleListing(t, day.Add(2*time.Hour), map[string]string{"taggers/a/model.json": `{"version":1,"v":2}`}, b)); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(r.Taggers(), []string{"a", "b"}) {
 		t.Errorf("taggers = %v", r.Taggers())
 	}
-	if data, _ := r.File("a", "model.json"); string(data) != `{"v":2}` {
+	if data, _ := r.File("a", "model.json"); string(data) != `{"version":1,"v":2}` {
 		t.Errorf("a's model.json = %q", data)
 	}
 	if _, ok := r.File("a", "profile_default.json"); ok {
 		t.Error("a's profile_default.json outlived the bundle that no longer carries it")
 	}
-	if err := r.Accept(s.bundleListing(t, day.Add(3*time.Hour), nil, map[string]string{"taggers/a/model.json": `{"v":2}`}, "b")); err != nil {
+	if err := r.Accept(s.bundleListing(t, day.Add(3*time.Hour), nil, map[string]string{"taggers/a/model.json": `{"version":1,"v":2}`}, "b")); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(r.Taggers(), []string{"a"}) || !r.Has("b") {
@@ -164,10 +166,10 @@ func TestANewerManifestKeepsAReceivedTaggersFilesUntilANewerBundle(t *testing.T)
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
 	r := registry.NewReceived(file, s.pub)
-	a := map[string]string{"taggers/a/model.json": `{}`, "taggers/a/profile_default.json": `{}`}
-	b := map[string]string{"taggers/b/model.json": `{}`, "taggers/b/profile_default.json": `{}`}
-	gone := map[string]string{"taggers/gone/model.json": `{}`}
-	pulled := map[string]string{"taggers/pulled/model.json": `{}`}
+	a := map[string]string{"taggers/a/model.json": `{"version":1}`, "taggers/a/profile_default.json": `{}`}
+	b := map[string]string{"taggers/b/model.json": `{"version":1}`, "taggers/b/profile_default.json": `{}`}
+	gone := map[string]string{"taggers/gone/model.json": `{"version":1}`}
+	pulled := map[string]string{"taggers/pulled/model.json": `{"version":1}`}
 	all := map[string]string{}
 	for _, files := range []map[string]string{a, b, gone, pulled} {
 		maps.Copy(all, files)
@@ -175,9 +177,9 @@ func TestANewerManifestKeepsAReceivedTaggersFilesUntilANewerBundle(t *testing.T)
 	if err := r.Accept(s.bundle(t, day, all)); err != nil {
 		t.Fatal(err)
 	}
-	listed := map[string]string{"taggers/b/model.json": `{"v":2}`, "taggers/b/profile_default.json": `{"v":2}`}
+	listed := map[string]string{"taggers/b/model.json": `{"version":1,"v":2}`, "taggers/b/profile_default.json": `{"v":2}`}
 	maps.Copy(listed, a)
-	if err := r.Accept(s.bundleListing(t, day.Add(time.Hour), map[string]string{"taggers/c/model.json": `{}`}, listed, "pulled")); err != nil {
+	if err := r.Accept(s.bundleListing(t, day.Add(time.Hour), map[string]string{"taggers/c/model.json": `{"version":1}`}, listed, "pulled")); err != nil {
 		t.Fatal(err)
 	}
 	for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
@@ -191,10 +193,10 @@ func TestANewerManifestKeepsAReceivedTaggersFilesUntilANewerBundle(t *testing.T)
 			t.Errorf("kept gone %v, pulled %v: a tagger's files stay until a newer bundle or a withdrawal", got.Has("gone"), got.Has("pulled"))
 		}
 	}
-	if err := r.Accept(s.bundleListing(t, day.Add(2*time.Hour), map[string]string{"taggers/b/model.json": `{"v":2}`}, listed)); err != nil {
+	if err := r.Accept(s.bundleListing(t, day.Add(2*time.Hour), map[string]string{"taggers/b/model.json": `{"version":1,"v":2}`}, listed)); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := r.File("b", "model.json"); string(data) != `{"v":2}` {
+	if data, _ := r.File("b", "model.json"); string(data) != `{"version":1,"v":2}` {
 		t.Errorf("b's model.json after its newer bundle = %q", data)
 	}
 	if _, ok := r.File("b", "profile_default.json"); ok {
@@ -206,7 +208,7 @@ func TestABundleUpdatesAnEmbeddedTagger(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
 	r := registry.NewReceived(file, s.pub)
-	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/wd-swinv2/model.json": `{"v":2}`, "taggers/wd-swinv2/dispatch_default.json": `{"v":2}`})); err != nil {
+	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/wd-swinv2/model.json": `{"version":1,"v":2}`, "taggers/wd-swinv2/dispatch_default.json": `{"v":2}`})); err != nil {
 		t.Fatal(err)
 	}
 	for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
@@ -223,7 +225,7 @@ func TestAKeptFileItsManifestDoesNotListIsNotRead(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
 	r := registry.NewReceived(file, s.pub)
-	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/a/model.json": `{}`, "taggers/b/model.json": `{}`})); err != nil {
+	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/a/model.json": `{"version":1}`, "taggers/b/model.json": `{"version":1}`})); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(file)
@@ -256,7 +258,7 @@ func TestAReaderSeesWhatAnotherProcessTook(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "r.json")
 	child := registry.NewReceived(file, s.pub)
 	front := registry.NewReceived(file, s.pub)
-	if err := front.Accept(s.bundle(t, day, map[string]string{"taggers/new/model.json": `{}`})); err != nil {
+	if err := front.Accept(s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`})); err != nil {
 		t.Fatal(err)
 	}
 	if !child.Has("new") {
@@ -274,7 +276,7 @@ func TestAManifestMoreThanAWeekOldIsRefused(t *testing.T) {
 	s := newSigner(t)
 	r := registry.NewReceived(filepath.Join(t.TempDir(), "r.json"), s.pub)
 	old := time.Now().Add(-manifest.MaxAge - time.Hour)
-	if err := r.Accept(s.bundle(t, old, map[string]string{"taggers/new/model.json": `{}`})); !errors.Is(err, manifest.ErrStale) {
+	if err := r.Accept(s.bundle(t, old, map[string]string{"taggers/new/model.json": `{"version":1}`})); !errors.Is(err, manifest.ErrStale) {
 		t.Errorf("a manifest past a week: %v", err)
 	}
 	if len(r.Taggers()) != 0 {
@@ -285,7 +287,7 @@ func TestAManifestMoreThanAWeekOldIsRefused(t *testing.T) {
 func TestAReceivedTaggerStaysOnceItsManifestIsAWeekOld(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
-	b := s.bundle(t, time.Now().Add(-manifest.MaxAge-time.Hour), map[string]string{"taggers/new/model.json": `{}`})
+	b := s.bundle(t, time.Now().Add(-manifest.MaxAge-time.Hour), map[string]string{"taggers/new/model.json": `{"version":1}`})
 	data, err := json.Marshal(map[string]any{"manifest": b.Manifest, "signature": b.Signature, "taggers": map[string]manifest.Bundle{"new": b}})
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +337,7 @@ func TestTheUpscalersAPluginDeclaresAreKeptBesideTheTaggers(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "r.json")
 	r := registry.NewReceived(file, s.pub)
 	plugin := declares(4, "up", "up-too")
-	if err := r.Accept(s.bundle(t, day, map[string]string{"plugins/viewer.json": plugin, "taggers/a/model.json": `{}`})); err != nil {
+	if err := r.Accept(s.bundle(t, day, map[string]string{"plugins/viewer.json": plugin, "taggers/a/model.json": `{"version":1}`})); err != nil {
 		t.Fatal(err)
 	}
 	for _, got := range []*registry.Received{r, registry.NewReceived(file, s.pub)} {
@@ -350,7 +352,7 @@ func TestTheUpscalersAPluginDeclaresAreKeptBesideTheTaggers(t *testing.T) {
 			t.Error("an upscaler has a file its plugin does not declare")
 		}
 	}
-	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/up/model.json": `{}`})); !errors.Is(err, registry.ErrNotModel) {
+	if err := r.Accept(s.bundle(t, day, map[string]string{"taggers/up/model.json": `{"version":1}`})); !errors.Is(err, registry.ErrNotModel) {
 		t.Errorf("a tagger named as a kept upscaler: %v", err)
 	}
 	if err := r.Accept(s.bundle(t, day, map[string]string{"plugins/other.json": declares(4, "a")})); !errors.Is(err, registry.ErrNotModel) {

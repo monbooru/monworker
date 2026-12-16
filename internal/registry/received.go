@@ -31,6 +31,9 @@ const (
 	modelFile  = "model.json"
 )
 
+// ModelVersion is the version of model.json this worker reads.
+const ModelVersion = 1
+
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // Received holds the models monbooru sent with the registry's signed
@@ -275,7 +278,9 @@ func group(files map[string][]byte) (grouped, error) {
 			return g, fmt.Errorf("%s has no %s: %w", name, modelFile, ErrNotModel)
 		}
 		var doc worker.ModelFile
-		_ = json.Unmarshal(data, &doc)
+		if err := json.Unmarshal(data, &doc); err != nil || doc.Version != ModelVersion {
+			return g, fmt.Errorf("%s's %s is not one of version %d: %w", name, modelFile, ModelVersion, ErrNotModel)
+		}
 		if err := checkFiles(doc.Files); err != nil {
 			return g, err
 		}

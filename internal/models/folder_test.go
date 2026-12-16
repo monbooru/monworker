@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monbooru/monworker/internal/onnxtest"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
@@ -116,4 +117,16 @@ func TestWeightsThatCannotBeReadSayWhy(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason("no such file")
+}
+
+func TestATaggerJSONThatDoesNotParseIsTheFoldersReason(t *testing.T) {
+	dir := t.TempDir()
+	broken := `{"version": 1, "profile": {"input_size": 8,}}`
+	f := installModel(t, dir, "m", "id,name,category\n0,a,0\n", broken)
+	up := installUpscaler(t, dir, "up", x4, onnxtest.Upscaler(4, 0), map[string]string{"tagger.json": broken})
+	for _, f := range []Folder{f, up} {
+		if m := f.Describe(dir, "d", nil); m.Ready || !strings.Contains(m.Reason, "tagger.json: invalid character") {
+			t.Errorf("%s: ready %v, reason %q", f.Name, m.Ready, m.Reason)
+		}
+	}
 }

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -198,5 +200,46 @@ func TestMonbooruDownIsRetried(t *testing.T) {
 		if p := store.Pairings(); len(p) != 1 || (paired && (p[0].Token != "t" || len(f.offers) != 0 || len(f.checked) != 1)) {
 			t.Errorf("paired %v: pairings = %+v, %d offers, %d checks", paired, p, len(f.offers), len(f.checked))
 		}
+	}
+}
+
+func readOnlyOffer(t *testing.T, url string) (Offer, func()) {
+	t.Helper()
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("every folder can be written")
+	}
+	dir := t.TempDir()
+	store, err := config.Load(filepath.Join(dir, "monworker.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	return Offer{Monbooru: url, Name: "gpu-box", Store: store, Poll: time.Millisecond, Retry: time.Millisecond}, func() {
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAWorkerThatCannotKeepAPairingDoesNotOffer(t *testing.T) {
+	f := &fakeMonbooru{answers: []string{"approved"}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	o, closeFolder := readOnlyOffer(t, srv.URL)
+	closeFolder()
+	o.Run(t.Context())
+	if len(f.offers) != 0 {
+		t.Errorf("%d offers", len(f.offers))
+	}
+}
+
+func TestAnApprovedPairingThatCannotBeKeptIsFinal(t *testing.T) {
+	f := &fakeMonbooru{answers: []string{"approved"}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	o, closeFolder := readOnlyOffer(t, srv.URL)
+	closeFolder()
+	if err := o.offer(t.Context(), srv.URL, time.Millisecond); !errors.Is(err, errNotKept) {
+		t.Errorf("offer: %v", err)
 	}
 }

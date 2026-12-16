@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	catalogSchemaVersion  = 1
 	dispatchSchemaVersion = 1
 
 	modelManifest = "model.json"
@@ -55,8 +54,8 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 		logx.Warnf("models: %s: parse failed: %v", source, err)
 		return worker.CatalogEntry{}, false
 	}
-	if doc.Version != catalogSchemaVersion {
-		logx.Warnf("models: %s: schema version %d unsupported (want %d)", source, doc.Version, catalogSchemaVersion)
+	if doc.Version != registry.ModelVersion {
+		logx.Warnf("models: %s: schema version %d unsupported (want %d)", source, doc.Version, registry.ModelVersion)
 		return worker.CatalogEntry{}, false
 	}
 	e := doc.Entry(name)
