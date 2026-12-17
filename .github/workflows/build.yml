@@ -118,7 +118,7 @@ jobs:
           - {variant: cpu, dockerfile: docker/Dockerfile, arch: amd64, runner: ubuntu-latest}
           - {variant: cpu, dockerfile: docker/Dockerfile, arch: arm64, runner: ubuntu-24.04-arm}
           - {variant: cuda, dockerfile: docker/Dockerfile.cuda, arch: amd64, runner: ubuntu-latest}
-          - {variant: openvino, dockerfile: docker/Dockerfile.openvino, arch: amd64, runner: ubuntu-latest}
+          - {variant: webgpu, dockerfile: docker/Dockerfile.webgpu, arch: amd64, runner: ubuntu-latest}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -192,7 +192,8 @@ jobs:
         include:
           - {variant: cpu, suffix: ""}
           - {variant: cuda, suffix: "-cuda"}
-          - {variant: openvino, suffix: "-openvino"}
+          - {variant: webgpu, suffix: "-webgpu"}
+          - {variant: webgpu, suffix: "-openvino"}
     steps:
       - name: Lowercase image name
         id: img
