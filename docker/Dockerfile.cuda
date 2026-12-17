@@ -3,7 +3,7 @@
 
 ARG CUDA_BASE
 
-FROM golang:1.27.4-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -15,13 +15,13 @@ FROM ${CUDA_BASE} AS cuda
 
 ARG ORT_VERSION
 ARG ORT_GPU_SHA256
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip && \
-    curl -fsSL "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/${ORT_VERSION}/microsoft.ml.onnxruntime.gpu.linux.${ORT_VERSION}.nupkg" \
-      -o /tmp/ort.zip && \
-    echo "${ORT_GPU_SHA256}  /tmp/ort.zip" | sha256sum -c - && \
-    unzip -q /tmp/ort.zip -d /tmp/ort && \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && \
+    curl -fsSL "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-gpu_cuda12-${ORT_VERSION}.tgz" \
+      -o /tmp/ort.tgz && \
+    echo "${ORT_GPU_SHA256}  /tmp/ort.tgz" | sha256sum -c - && \
+    mkdir -p /tmp/ort && tar -xzf /tmp/ort.tgz -C /tmp/ort --strip-components=1 --no-same-owner && \
     mkdir -p /out/ort /out/cublas /out/cuda /out/cudnn /out/doc/onnxruntime && \
-    cp /tmp/ort/runtimes/linux-x64/native/libonnxruntime*.so /out/ort/ && \
+    cp -L /tmp/ort/lib/libonnxruntime*.so /out/ort/ && \
     cp /tmp/ort/LICENSE /tmp/ort/ThirdPartyNotices.txt /out/doc/onnxruntime/ && \
     cd /usr/local/cuda/lib64 && \
     cp -L libcublas.so.12 libcublasLt.so.12 /out/cublas/ && \

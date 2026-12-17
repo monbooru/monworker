@@ -12,8 +12,10 @@ import (
 
 type Handler interface {
 	Run(ctx context.Context, req RunRequest) (RunResponse, error)
+	Upscale(ctx context.Context, req UpscaleRequest) (UpscaleResponse, error)
 	Status() Status
 	ReleaseIdle(after time.Duration) bool
+	Unload(model string)
 }
 
 // Serve dials the front at addr, greets it with token and answers its
@@ -61,19 +63,28 @@ func serve(ctx context.Context, conn net.Conn, h Handler) error {
 				stop()
 			}
 			callsMu.Unlock()
-		case MethodRun:
+		case MethodRun, MethodUpscale:
 			callCtx, stop := context.WithCancel(ctx)
 			callsMu.Lock()
 			calls[req.ID] = stop
 			callsMu.Unlock()
 			wg.Go(func() {
 				resp := Response{ID: req.ID}
-				if req.Run == nil {
-					resp.Err = "run: empty request"
-				} else if run, err := h.Run(callCtx, *req.Run); err != nil {
-					resp.Err = err.Error()
-				} else {
-					resp.Run = &run
+				var err error
+				switch {
+				case req.Method == MethodRun && req.Run != nil:
+					var out RunResponse
+					out, err = h.Run(callCtx, *req.Run)
+					resp.Run = &out
+				case req.Method == MethodUpscale && req.Upscale != nil:
+					var out UpscaleResponse
+					out, err = h.Upscale(callCtx, *req.Upscale)
+					resp.Upscale = &out
+				default:
+					err = errors.New("empty request")
+				}
+				if err != nil {
+					resp = Response{ID: req.ID, Err: err.Error(), Lost: errors.Is(err, ErrDeviceLost)}
 				}
 				callsMu.Lock()
 				delete(calls, req.ID)
@@ -81,11 +92,16 @@ func serve(ctx context.Context, conn net.Conn, h Handler) error {
 				stop()
 				_ = write(resp)
 			})
+		case MethodUnload:
+			wg.Go(func() {
+				h.Unload(req.Model)
+				_ = write(Response{ID: req.ID})
+			})
 		case MethodStatus:
-			st := h.Status()
-			if err := write(Response{ID: req.ID, Status: &st}); err != nil {
-				return err
-			}
+			wg.Go(func() {
+				st := h.Status()
+				_ = write(Response{ID: req.ID, Status: &st})
+			})
 		case MethodReleaseIdle:
 			if err := write(Response{ID: req.ID, Released: h.ReleaseIdle(req.IdleAfter)}); err != nil {
 				return err

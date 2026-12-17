@@ -3,15 +3,18 @@ package infer
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monbooru/monworker/internal/ipc"
@@ -38,29 +41,36 @@ type Engine struct {
 	inUse       int
 	initialized bool
 	sessions    map[string]*session
+	loading     map[string]bool
+	loads       sync.Mutex
 	lastUsed    time.Time
 	sinceTrim   int
 	trimTimer   *time.Timer
+	// lost is the first lost-device error: the device then answers runs
+	// with no error and no output.
+	lost atomic.Pointer[error]
 }
 
 func New(cfg Config) *Engine {
 	cfg.Provider = cmp.Or(cfg.Provider, "cpu")
 	cfg.Threads, cfg.Slots = max(1, cfg.Threads), max(1, cfg.Slots)
-	e := &Engine{cfg: cfg, budget: newBudget(cfg.Threads), sessions: map[string]*session{}}
+	e := &Engine{cfg: cfg, budget: newBudget(cfg.Threads), sessions: map[string]*session{}, loading: map[string]bool{}}
 	e.idle = sync.NewCond(&e.mu)
 	return e
 }
 
 type session struct {
-	modelStamp fileStamp
-	labelStamp fileStamp
-	profileFP  string
-	s          *ort.DynamicAdvancedSession
-	opts       *ort.SessionOptions
-	cleanup    func()
-	profile    models.Profile
-	size       int
-	threads    int
+	kind    string
+	scale   int
+	stamps  []fileStamp
+	s       *ort.DynamicAdvancedSession
+	opts    *ort.SessionOptions
+	cleanup func()
+	profile models.Profile
+	size    int
+	labels  int
+	threads int
+	calls   int
 }
 
 type fileStamp struct {
@@ -68,19 +78,25 @@ type fileStamp struct {
 	modTime time.Time
 }
 
-func stampOf(path string) (fileStamp, bool) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return fileStamp{}, false
+// stampsOf is nil when one of f's files cannot be read.
+func stampsOf(f models.Folder) []fileStamp {
+	var out []fileStamp
+	for _, path := range f.Files() {
+		fi, err := os.Stat(path)
+		if err != nil {
+			return nil
+		}
+		out = append(out, fileStamp{fi.Size(), fi.ModTime()})
 	}
-	return fileStamp{fi.Size(), fi.ModTime()}, true
+	return out
 }
 
 func (s *session) fresh(f models.Folder) bool {
-	model, okModel := stampOf(f.ModelPath())
-	labels, okLabels := stampOf(f.LabelPath())
-	return f.Err == nil && okModel && okLabels && model == s.modelStamp && labels == s.labelStamp &&
-		f.Profile.Fingerprint() == s.profileFP
+	if f.Kind != s.kind || f.Scale != s.scale {
+		return false
+	}
+	stamps := stampsOf(f)
+	return f.Err == nil && stamps != nil && slices.Equal(stamps, s.stamps) && reflect.DeepEqual(f.Profile, s.profile)
 }
 
 func (s *session) destroy() {
@@ -95,31 +111,14 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 	if len(req.Models) == 0 {
 		return ipc.RunResponse{}, fmt.Errorf("no model named")
 	}
-	e.mu.Lock()
-	run, err := e.prepare(req.Models)
+	if err := e.lostDevice(nil); err != nil {
+		return ipc.RunResponse{}, err
+	}
+	run, done, err := e.hold(ctx, req.Models, worker.KindTagger, req.Size, req.Interactive)
 	if err != nil {
-		e.mu.Unlock()
 		return ipc.RunResponse{}, err
 	}
-	weight := 1
-	for _, s := range run {
-		if s.size != req.Size {
-			e.mu.Unlock()
-			return ipc.RunResponse{}, fmt.Errorf("model takes %d px frames, not %d", s.size, req.Size)
-		}
-		weight = max(weight, s.threads)
-	}
-	e.inUse++
-	if e.trimTimer != nil {
-		e.trimTimer.Stop()
-	}
-	e.mu.Unlock()
-	defer e.release()
-
-	if err := e.budget.acquire(ctx, weight); err != nil {
-		return ipc.RunResponse{}, err
-	}
-	defer e.budget.release(weight)
+	defer done()
 
 	resp := ipc.RunResponse{Results: make([][]ipc.FrameScores, len(run))}
 	for m, s := range run {
@@ -129,6 +128,9 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 				return ipc.RunResponse{}, err
 			}
 			scores, err := infer(s, frame)
+			if lost := e.lostDevice(err); lost != nil {
+				return ipc.RunResponse{}, lost
+			}
 			if err != nil {
 				resp.Results[m][f].Err = err.Error()
 				continue
@@ -140,22 +142,90 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 	return resp, nil
 }
 
+var lostPhrases = []string{"device] is lost", "device is lost", "device was lost", "device lost"}
+
+// lostDevice records err when it says the device is lost, and returns the
+// first such error once one was seen.
+func (e *Engine) lostDevice(err error) error {
+	if err != nil {
+		msg := strings.ToLower(err.Error())
+		if slices.ContainsFunc(lostPhrases, func(p string) bool { return strings.Contains(msg, p) }) {
+			lost := fmt.Errorf("%w: %v", ipc.ErrDeviceLost, err)
+			e.lost.CompareAndSwap(nil, &lost)
+		}
+	}
+	if p := e.lost.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// hold readies the sessions of names, all of one kind, for a call of size px
+// frames and waits for its threads; done gives them back.
+func (e *Engine) hold(ctx context.Context, names []string, kind string, size int, interactive bool) (run []*session, done func(), err error) {
+	e.mu.Lock()
+	run, err = e.prepare(names, kind)
+	if err != nil {
+		e.mu.Unlock()
+		return nil, nil, err
+	}
+	weight := 1
+	for _, s := range run {
+		if s.size != size {
+			e.mu.Unlock()
+			return nil, nil, fmt.Errorf("model takes %d px frames, not %d", s.size, size)
+		}
+		weight = max(weight, s.threads)
+	}
+	for _, s := range run {
+		s.calls++
+	}
+	e.inUse++
+	if e.trimTimer != nil {
+		e.trimTimer.Stop()
+	}
+	e.mu.Unlock()
+
+	if err := e.budget.acquire(ctx, weight, interactive); err != nil {
+		e.release(run)
+		return nil, nil, err
+	}
+	return run, func() {
+		e.budget.release(weight)
+		e.release(run)
+	}, nil
+}
+
 // prepare returns the sessions of names, loading what is missing and
-// reloading what changed on disk once no call uses it. Caller holds e.mu.
-func (e *Engine) prepare(names []string) ([]*session, error) {
+// reloading what changed on disk once no call runs it. Caller holds e.mu,
+// which a load lets go of: one model loads at a time, beside the calls.
+func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
 	out := make([]*session, len(names))
 	for i, name := range names {
 		if err := models.ValidateName(name); err != nil {
 			return nil, err
 		}
 		f := models.Open(e.cfg.ModelsDir, name)
+		if f.Kind != kind {
+			return nil, fmt.Errorf("model %q: its kind is %s, not %s", name, f.Kind, kind)
+		}
+		if e.loading[name] {
+			for e.loading[name] {
+				e.idle.Wait()
+			}
+			return e.prepare(names, kind)
+		}
 		if s := e.sessions[name]; s != nil {
 			if s.fresh(f) {
 				out[i] = s
 				continue
 			}
-			for e.inUse > 0 {
-				e.idle.Wait()
+			if s.calls > 0 {
+				for s.calls > 0 {
+					e.idle.Wait()
+				}
+				// The wait let an unload or another call change the sessions.
+				return e.prepare(names, kind)
 			}
 			s.destroy()
 			delete(e.sessions, name)
@@ -164,15 +234,28 @@ func (e *Engine) prepare(names []string) ([]*session, error) {
 		if f.Err != nil {
 			return nil, fmt.Errorf("model %q: %w", name, f.Err)
 		}
-		s, err := e.load(f)
-		if err != nil {
+		if err := e.init(); err != nil {
 			return nil, fmt.Errorf("model %q: %w", name, err)
 		}
+		e.loading[name] = true
+		e.mu.Unlock()
+		e.loads.Lock()
+		s, err := e.load(f)
+		e.loads.Unlock()
+		e.mu.Lock()
+		delete(e.loading, name)
+		e.idle.Broadcast()
+		if err != nil {
+			return nil, fmt.Errorf("model %q: %w", name, cmp.Or(e.lostDevice(err), err))
+		}
 		e.sessions[name] = s
-		out[i] = s
+		// The load let an unload or another call change the sessions.
+		return e.prepare(names, kind)
 	}
 	return out, nil
 }
+
+const minRuntime = "1.31"
 
 // Caller holds e.mu.
 func (e *Engine) init() error {
@@ -188,54 +271,58 @@ func (e *Engine) init() error {
 			_ = os.Setenv("CUDA_CACHE_PATH", dir)
 		}
 	}
-	ort.SetSharedLibraryPath(sharedLibPath())
+	_ = os.Setenv("ORT_DISABLE_TELEMETRY", "1")
+	lib := sharedLibPath()
+	ort.SetSharedLibraryPath(lib)
 	if err := ort.InitializeEnvironment(); err != nil {
-		return fmt.Errorf("ort init: %w", err)
+		return initError(lib, err, runtime.GOOS == "windows")
 	}
 	// Microsoft's Windows builds report to Microsoft unless told not to.
 	if err := ort.DisableTelemetry(); err != nil {
 		_ = ort.DestroyEnvironment()
 		return fmt.Errorf("ort telemetry: %w", err)
 	}
+	if e.cfg.Provider == "webgpu" {
+		if err := registerWebGPU(); err != nil {
+			_ = ort.DestroyEnvironment()
+			return err
+		}
+	}
 	e.initialized = true
 	return nil
 }
 
-// Caller holds e.mu.
+// Caller holds e.loads, not e.mu.
 func (e *Engine) load(f models.Folder) (_ *session, err error) {
-	if err := e.init(); err != nil {
-		return nil, err
-	}
 	start := time.Now()
-	s := &session{profile: f.Profile, profileFP: f.Profile.Fingerprint()}
+	s := &session{kind: f.Kind, scale: f.Scale, profile: f.Profile}
 	// Before the reads: a write landing during the load then reloads.
-	s.modelStamp, _ = stampOf(f.ModelPath())
-	s.labelStamp, _ = stampOf(f.LabelPath())
-	labels, err := models.ReadLabels(f.LabelPath(), f.Profile)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", f.LabelFile, err)
+	s.stamps = stampsOf(f)
+	var labels []worker.Label
+	if f.Kind == worker.KindTagger {
+		if labels, err = models.ReadLabels(f.LabelPath(), f.Profile); err != nil {
+			return nil, fmt.Errorf("read %s: %w", f.LabelFile, err)
+		}
 	}
-	inputs, outputs, err := ort.GetInputOutputInfo(f.ModelPath())
+	s.labels = len(labels)
+	// Not ONNX Runtime's own reading, which builds a whole session for it.
+	input, outputs, err := models.Ports(f.ModelPath())
 	if err != nil {
 		return nil, fmt.Errorf("inspect the onnx model: %w", err)
-	}
-	if len(inputs) == 0 || len(outputs) == 0 {
-		return nil, fmt.Errorf("the onnx model has no input or output")
 	}
 	outIdx := f.Profile.OutputIndex
 	if outIdx < 0 || outIdx >= len(outputs) {
 		return nil, fmt.Errorf("profile output_index %d out of range (have %d)", outIdx, len(outputs))
 	}
-	if err := checkLabelWidth(outputs[outIdx].Dimensions, len(labels)); err != nil {
-		return nil, err
-	}
-	s.size = f.Profile.InputSize
-	if s.size == 0 {
-		if s.size = models.InputSize(inputs[0].Dimensions, f.Profile.Layout); s.size <= 0 {
-			return nil, fmt.Errorf("cannot infer the input size from dimensions %v", inputs[0].Dimensions)
+	if f.Kind == worker.KindTagger {
+		if err := checkLabelWidth(outputs[outIdx].Dims, len(labels)); err != nil {
+			return nil, err
 		}
 	}
-	workers := sessionWorkers(e.cfg.Provider, e.cfg.Slots, s.size)
+	if s.size, err = f.InputSide(); err != nil {
+		return nil, err
+	}
+	workers := sessionWorkers(e.cfg.Slots, s.size)
 	s.threads = max(1, e.cfg.Threads/workers)
 
 	if s.opts, err = ort.NewSessionOptions(); err != nil {
@@ -260,21 +347,13 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 	if err := s.opts.SetCpuMemArena(false); err != nil {
 		return nil, fmt.Errorf("disable cpu mem arena: %w", err)
 	}
-	epCacheDir := ""
-	if e.cfg.Provider == "openvino" && e.cfg.CacheDir != "" {
-		dir := filepath.Join(e.cfg.CacheDir, ".openvino-cache")
-		if err := os.MkdirAll(dir, 0o755); err == nil {
-			epCacheDir = dir
-		}
-	}
-	if s.cleanup, err = appendExecutionProvider(s.opts, e.cfg.Provider, epCacheDir); err != nil {
+	if s.cleanup, err = appendExecutionProvider(s.opts, e.cfg.Provider); err != nil {
 		return nil, fmt.Errorf("append execution provider %q: %w", e.cfg.Provider, err)
 	}
-	newSession := ort.NewDynamicAdvancedSession
-	if e.cfg.Provider == "directml" {
-		newSession = newDirectMLSession
-	}
-	if s.s, err = newSession(f.ModelPath(), []string{inputs[0].Name}, []string{outputs[outIdx].Name}, s.opts); err != nil {
+	if s.s, err = ort.NewDynamicAdvancedSession(f.ModelPath(), []string{input.Name}, []string{outputs[outIdx].Name}, s.opts); err != nil {
+		if strings.Contains(err.Error(), "Failed to get a WebGPU adapter") {
+			return nil, errors.New("webgpu found no GPU to run on; on Linux it needs a Vulkan driver, and /dev/dri in a container")
+		}
 		return nil, fmt.Errorf("create the ort session: %w", err)
 	}
 	logx.Infof("infer: %s loaded on %s in %s (%d px, %d %s at once, %d %s each)", f.Name, strings.ToUpper(e.cfg.Provider),
@@ -296,9 +375,13 @@ const (
 	trimIdle     = 2 * time.Second
 )
 
-func (e *Engine) release() {
+func (e *Engine) release(run []*session) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	for _, s := range run {
+		s.calls--
+	}
+	e.idle.Broadcast()
 	e.inUse--
 	e.lastUsed = time.Now()
 	if e.sinceTrim++; e.sinceTrim >= trimInterval {
@@ -308,7 +391,6 @@ func (e *Engine) release() {
 	if e.inUse > 0 {
 		return
 	}
-	e.idle.Broadcast()
 	e.trimTimer = time.AfterFunc(trimIdle, func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -318,14 +400,40 @@ func (e *Engine) release() {
 	})
 }
 
+// ReleaseIdle waits for no lock: an engine someone holds is not idle.
 func (e *Engine) ReleaseIdle(after time.Duration) bool {
-	e.mu.Lock()
+	if !e.mu.TryLock() {
+		return false
+	}
 	defer e.mu.Unlock()
-	if e.inUse > 0 || len(e.sessions) == 0 || time.Since(e.lastUsed) < after {
+	if e.busy() || time.Since(e.lastUsed) < after {
 		return false
 	}
 	e.teardownLocked()
 	return true
+}
+
+// Unload destroys name's session once no call runs it.
+func (e *Engine) Unload(name string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for {
+		if e.loading[name] {
+			e.idle.Wait()
+			continue
+		}
+		s := e.sessions[name]
+		if s == nil {
+			return
+		}
+		if s.calls == 0 {
+			s.destroy()
+			delete(e.sessions, name)
+			logx.Infof("infer: %s unloaded", name)
+			return
+		}
+		e.idle.Wait()
+	}
 }
 
 // Caller holds e.mu.
@@ -345,31 +453,25 @@ func (e *Engine) Status() ipc.Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return ipc.Status{
-		Loaded:   slices.Sorted(maps.Keys(e.sessions)),
-		Provider: e.cfg.Provider,
-		InUse:    e.inUse > 0,
-		LastUsed: e.lastUsed,
+		Loaded: slices.Sorted(maps.Keys(e.sessions)),
+		InUse:  e.busy(),
 	}
 }
 
-// tagger.parallel is sized for the catalog's 448 px inputs. Activations
-// grow with the input's pixel count, so a larger input runs fewer calls:
-// on CPU the intra-op threads already fill the cores, and on a GPU every
-// call's working set shares the device's memory.
-func sessionWorkers(provider string, parallel, inputSize int) int {
+// Caller holds e.mu.
+func (e *Engine) busy() bool { return e.inUse > 0 || len(e.loading) > 0 }
+
+// The -parallel setting is for 448 px inputs. A call's memory grows with its
+// pixels, so a larger input runs fewer at once.
+func sessionWorkers(parallel, inputSize int) int {
 	const refSize = 448
-	if provider == "directml" {
-		// Concurrent Run on one session crashes the EP's allocator
-		// (onnxruntime issue #22147), so its one call gets every core.
-		return 1
-	}
 	if inputSize <= refSize {
 		return parallel
 	}
 	return max(1, parallel*refSize*refSize/(inputSize*inputSize))
 }
 
-func checkLabelWidth(dims ort.Shape, n int) error {
+func checkLabelWidth(dims []int64, n int) error {
 	if len(dims) == 0 {
 		return nil
 	}
@@ -379,17 +481,19 @@ func checkLabelWidth(dims ort.Shape, n int) error {
 	return nil
 }
 
-func infer(s *session, frame []byte) ([]float32, error) {
+// run passes one frame through s and its output to read, which must not keep
+// it: ORT frees it on return.
+func (s *session) run(frame []byte, read func(shape ort.Shape, data []float32) error) error {
 	tensor := acquireTensor(s.size)
 	inputShape, err := buildTensor(frame, tensor, s.size, s.profile)
 	if err != nil {
 		releaseTensor(s.size, tensor)
-		return nil, err
+		return err
 	}
 	inputTensor, err := ort.NewTensor(inputShape, tensor)
 	if err != nil {
 		releaseTensor(s.size, tensor)
-		return nil, err
+		return err
 	}
 	// The pool gets the buffer back only after Destroy: the tensor aliases it.
 	outputs := []ort.Value{nil}
@@ -397,35 +501,37 @@ func infer(s *session, frame []byte) ([]float32, error) {
 	_ = inputTensor.Destroy()
 	releaseTensor(s.size, tensor)
 	if runErr != nil {
-		return nil, runErr
+		return runErr
 	}
 	defer func() { _ = outputs[0].Destroy() }()
 	outTensor, ok := outputs[0].(*ort.Tensor[float32])
 	if !ok {
-		return nil, fmt.Errorf("unexpected output type: %T", outputs[0])
+		return fmt.Errorf("unexpected output type: %T", outputs[0])
 	}
-	// GetData is ORT-owned memory that the deferred Destroy frees, so it
-	// is copied out.
-	data := outTensor.GetData()
+	return read(outTensor.GetShape(), outTensor.GetData())
+}
+
+func infer(s *session, frame []byte) ([]float32, error) {
+	var out []float32
+	err := s.run(frame, func(_ ort.Shape, data []float32) error {
+		// An output that declares no width was not checked at the load.
+		if len(data) != s.labels {
+			return fmt.Errorf("%d labels for %d outputs", s.labels, len(data))
+		}
+		out = s.scores(data)
+		return nil
+	})
+	return out, err
+}
+
+func (s *session) scores(data []float32) []float32 {
 	out := make([]float32, len(data))
 	if s.profile.Activation == "logits" {
 		for i, v := range data {
 			out[i] = float32(1 / (1 + math.Exp(-float64(v))))
 		}
-		return out, nil
+		return out
 	}
 	copy(out, data)
-	return out, nil
-}
-
-func parseDirectMLDeviceID(v string) int {
-	if v == "" {
-		return 0
-	}
-	id, err := strconv.Atoi(v)
-	if err != nil || id < 0 {
-		logx.Warnf("infer: invalid MONWORKER_DIRECTML_DEVICE_ID %q, falling back to device 0", v)
-		return 0
-	}
-	return id
+	return out
 }

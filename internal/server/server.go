@@ -6,13 +6,12 @@ package server
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"github.com/monbooru/monworker/internal/config"
@@ -32,32 +31,51 @@ const (
 
 type Backend interface {
 	Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, error)
+	Upscale(ctx context.Context, req ipc.UpscaleRequest) (ipc.UpscaleResponse, error)
 	Status() ipc.Status
 	ReleaseIdle(after time.Duration) bool
+	Unload(ctx context.Context, model string) error
 }
 
 type Server struct {
-	cfg     config.Config
-	version string
-	backend Backend
-	store   *config.Store
-	digests *models.Digests
-	queue   *queue
-	calls   atomic.Int32
-	mux     *http.ServeMux
+	cfg      config.Config
+	version  string
+	backend  Backend
+	store    *config.Store
+	digests  *models.Digests
+	queue    *queue
+	use      *modelUse
+	upscales *upscales
+	ctx      context.Context
+	stop     context.CancelFunc
+	catalog  func(name string) (worker.CatalogEntry, bool)
+	free     func(dir string) (int64, error)
+	mux      *http.ServeMux
 }
 
 func New(cfg config.Config, version string, backend Backend, store *config.Store, digests *models.Digests) *Server {
-	s := &Server{cfg: cfg, version: version, backend: backend, store: store, digests: digests, queue: newQueue(cfg.Parallel), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, version: version, backend: backend, store: store, digests: digests, queue: newQueue(cfg.Parallel, cfg.Parallel),
+		use: newModelUse(), upscales: newUpscales(filepath.Join(cfg.Cache, ".upscale-cache")), catalog: models.Listed, free: freeSpace, mux: http.NewServeMux()}
+	s.ctx, s.stop = context.WithCancel(context.Background())
 	s.mux.HandleFunc("GET /health", s.health)
 	s.mux.HandleFunc("GET "+worker.PathInfo, s.auth(s.info))
 	s.mux.HandleFunc("GET "+worker.PathModels, s.auth(s.models))
 	s.mux.HandleFunc("GET "+worker.PathModels+"/{name}/labels", s.auth(s.labels))
-	s.mux.HandleFunc("GET "+worker.PathCatalog, s.auth(s.catalog))
+	s.mux.HandleFunc("PUT "+worker.PathModelFile("{name}", "{file}"), s.auth(s.putFile))
+	s.mux.HandleFunc("DELETE "+worker.PathModel("{name}"), s.auth(s.deleteModel))
+	s.mux.HandleFunc("GET "+worker.PathCatalog, s.auth(s.listCatalog))
+	s.mux.HandleFunc("PUT "+worker.PathRegistry, s.auth(s.putRegistry))
 	s.mux.HandleFunc("POST "+worker.PathTag, s.auth(s.tag))
+	s.mux.HandleFunc("POST "+worker.PathUpscale, s.auth(s.postUpscale))
+	s.mux.HandleFunc("GET "+worker.PathUpscaleJob("{id}"), s.auth(s.getUpscale))
+	s.mux.HandleFunc("GET "+worker.PathUpscaleResult("{id}"), s.auth(s.getUpscaleResult))
+	s.mux.HandleFunc("DELETE "+worker.PathUpscaleJob("{id}"), s.auth(s.deleteUpscale))
 	s.mux.HandleFunc("POST /api/v1/pair/remove", s.auth(s.pairRemove))
 	return s
 }
+
+// StopUpscales cancels the upscales, those still to come too.
+func (s *Server) StopUpscales() { s.stop() }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
@@ -83,69 +101,71 @@ func (s *Server) allowed(tok string) bool {
 func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.allowed(bearer(r)) {
-			writeError(w, http.StatusUnauthorized, worker.CodeUnauthorized, "a token from a pairing is required")
+			contract.WriteError(w, http.StatusUnauthorized, worker.CodeUnauthorized, "a token from a pairing is required")
 			return
 		}
 		h(w, r)
 	}
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, code, msg string) {
-	writeJSON(w, status, worker.Error{Error: msg, Code: code})
-}
-
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, contract.Health{App: contract.AppMonworker, Status: "ok", Version: s.version, API: APIVersion, MinPeerAPI: MinPeerAPI})
+	contract.WriteJSON(w, http.StatusOK, contract.Health{App: contract.AppMonworker, Status: "ok", Version: s.version, API: APIVersion, MinPeerAPI: MinPeerAPI})
 }
 
-func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	st := s.backend.Status()
-	writeJSON(w, http.StatusOK, worker.Info{
-		Name:      s.cfg.Name,
-		Version:   s.version,
-		Provider:  s.cfg.Provider,
-		Providers: []string{s.cfg.Provider},
-		Threads:   s.cfg.Threads,
-		Slots:     s.cfg.Parallel,
-		ModelsDir: absDir(s.cfg.Models),
-		Tasks:     []string{worker.TaskTag},
-		Formats:   []string{worker.FormatRGB8, worker.FormatPNG},
-		Loaded:    nonNil(st.Loaded),
-		Busy:      st.InUse || s.queue.busy(),
-	})
-}
-
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
+	asked := worker.AskedKinds(r)
+	info := worker.Info{
+		Name:           s.cfg.Name,
+		Version:        s.version,
+		Provider:       s.cfg.Provider,
+		Providers:      []string{s.cfg.Provider},
+		Threads:        s.cfg.Threads,
+		Slots:          s.cfg.Parallel,
+		ModelsDir:      absDir(s.cfg.Models),
+		ModelsWritable: writable(s.cfg.Models),
+		Tasks:          []string{worker.TaskTag},
+		Formats:        []string{worker.FormatRGB8, worker.FormatPNG},
+		Loaded:         []string{},
+		Busy:           st.InUse || s.queue.busy(),
 	}
-	return s
+	if asked(worker.KindUpscaler) {
+		info.Tasks = append(info.Tasks, worker.TaskUpscale)
+	}
+	for _, name := range st.Loaded {
+		if asked(models.KindOf(s.cfg.Models, name)) {
+			info.Loaded = append(info.Loaded, name)
+		}
+	}
+	if free, err := s.free(s.cfg.Models); err == nil {
+		info.FreeBytes = &free
+	}
+	contract.WriteJSON(w, http.StatusOK, info)
 }
 
-func (s *Server) models(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	out := []worker.Model{}
+	asked := worker.AskedKinds(r)
 	for _, f := range models.Scan(s.cfg.Models) {
-		out = append(out, f.Describe(s.cfg.Models, s.digests.Of(f)))
+		if !asked(f.Kind) {
+			continue
+		}
+		digest, err := s.digests.Of(f)
+		out = append(out, f.Describe(s.cfg.Models, digest, err))
 	}
-	writeJSON(w, http.StatusOK, out)
+	contract.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) labels(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if models.ValidateName(name) != nil {
-		writeError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
+		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
 		return
 	}
 	f := models.Open(s.cfg.Models, name)
 	l, err := f.Labels(s.cfg.Models)
 	if err != nil {
-		writeError(w, http.StatusNotFound, worker.CodeUnknownModel, err.Error())
+		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, err.Error())
 		return
 	}
 	w.Header().Set("ETag", l.ETag)
@@ -153,43 +173,56 @@ func (s *Server) labels(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(w, http.StatusOK, l)
+	contract.WriteJSON(w, http.StatusOK, l)
 }
 
-func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, nonNilCatalog(models.Catalog(s.cfg.Models)))
-}
-
-func nonNilCatalog(c []worker.CatalogEntry) []worker.CatalogEntry {
-	if c == nil {
-		return []worker.CatalogEntry{}
+func (s *Server) listCatalog(w http.ResponseWriter, r *http.Request) {
+	out := []worker.CatalogEntry{}
+	asked := worker.AskedKinds(r)
+	for _, e := range models.Catalog(s.cfg.Models) {
+		if asked(e.Kind) {
+			e.Differs = s.digests.Differs(s.cfg.Models, e)
+			out = append(out, e)
+		}
 	}
-	return c
+	contract.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 	req, frames, err := worker.ReadTag(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
+		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
 		return
 	}
+	// A client that leaves is noticed only once the body is read to its end,
+	// past the last boundary.
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
+	if name, ok := s.use.call(req.Models); !ok {
+		contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, name+" is being installed or removed")
+		return
+	}
+	defer s.use.done(req.Models)
 	for _, name := range req.Models {
 		if models.ValidateName(name) != nil {
-			writeError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
+			contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
 			return
 		}
 		f := models.Open(s.cfg.Models, name)
+		if f.Kind != worker.KindTagger {
+			contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, name+" is no tagger: its kind is "+f.Kind)
+			return
+		}
 		if f.Err != nil {
-			writeError(w, http.StatusConflict, worker.CodeNotReady, name+": "+f.Err.Error())
+			contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, name+": "+f.Err.Error())
 			return
 		}
 		size, err := f.InputSide()
 		if err != nil {
-			writeError(w, http.StatusConflict, worker.CodeNotReady, name+": "+err.Error())
+			contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, name+": "+err.Error())
 			return
 		}
 		if size != req.Frames.Size {
-			writeError(w, http.StatusBadRequest, worker.CodeBadRequest, fmt.Sprintf("model %s takes frames of %d px", name, size))
+			contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, fmt.Sprintf("model %s takes frames of %d px", name, size))
 			return
 		}
 	}
@@ -197,16 +230,14 @@ func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 	if err := s.queue.admit(ctx, req.Priority == worker.PriorityInteractive); err != nil {
 		return
 	}
-	s.calls.Add(1)
-	resp, err := s.backend.Run(ctx, ipc.RunRequest{Models: req.Models, Size: req.Frames.Size, Frames: frames})
-	s.calls.Add(-1)
+	resp, err := s.backend.Run(ctx, ipc.RunRequest{Models: req.Models, Size: req.Frames.Size, Frames: frames, Interactive: req.Priority == worker.PriorityInteractive})
 	s.queue.done()
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return
 		}
 		logx.Warnf("tag: %v", err)
-		writeError(w, http.StatusInternalServerError, "", err.Error())
+		contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
 		return
 	}
 	out := worker.TagResponse{Results: make([]worker.ModelScores, len(req.Models))}
@@ -217,7 +248,7 @@ func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 			out.Results[m].Frames[f] = worker.FrameScores{I: nonNilI(fr.I), S: nonNilS(fr.S), Err: fr.Err}
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	contract.WriteJSON(w, http.StatusOK, out)
 }
 
 func nonNilI(v []int32) []int32 {
@@ -237,7 +268,7 @@ func nonNilS(v []float32) []float32 {
 func (s *Server) pairRemove(w http.ResponseWriter, r *http.Request) {
 	found, err := s.store.RemoveByPeerToken(bearer(r))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "", err.Error())
+		contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
 		return
 	}
 	if found {
@@ -260,7 +291,7 @@ func (s *Server) Idle(ctx context.Context, idle time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if s.calls.Load() == 0 && s.backend.ReleaseIdle(idle) {
+			if s.backend.ReleaseIdle(idle) {
 				logx.Infof("infer: models unloaded after %s idle", idle)
 			}
 		}

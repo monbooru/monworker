@@ -19,12 +19,18 @@ import (
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
 	"github.com/monbooru/monworker/internal/pair"
+	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/server"
 	"github.com/monbooru/monworker/internal/shared/fsx"
 	"github.com/monbooru/monworker/internal/shared/logx"
+	"github.com/monbooru/monworker/internal/shared/manifest"
 )
 
 var version = "dev"
+
+// stopGrace is what the calls in flight have to end; the child has as long
+// again, and monbooru kills a worker it runs after 5 s.
+const stopGrace = 2 * time.Second
 
 func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "child" {
@@ -55,14 +61,31 @@ func run(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	if cfg.OldProvider != "" {
+		logx.Infof("config: %s is now %s", cfg.OldProvider, cfg.Provider)
+	}
+	if os.Getenv("MONWORKER_DIRECTML_DEVICE_ID") != "" {
+		logx.Warnf("config: MONWORKER_DIRECTML_DEVICE_ID is no longer read; MONWORKER_WEBGPU_DEVICE_ID picks the card, numbered its own way")
+	}
 	if missing := infer.MissingRuntimeLibrary(); missing != "" {
 		logx.Warnf("infer: %s", missing)
 	}
 	if err := os.MkdirAll(cfg.Models, 0o755); err != nil {
 		logx.Warnf("models: %v", err)
 	}
-	child := &ipc.Child{Provider: cfg.Provider, Args: []string{"child",
-		"--models", cfg.Models, "--cache", cfg.Cache, "--provider", cfg.Provider,
+	// Before anything is swept: a worker started twice leaves the first alone.
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ln.Close() }()
+	addr := ln.Addr().String()
+	models.Sweep(cfg.Models)
+	_ = os.RemoveAll(filepath.Join(cfg.Cache, ".openvino-cache"))
+	registryFile := filepath.Join(filepath.Dir(cfg.File), "monworker-registry.json")
+	registry.Kept = registry.NewReceived(registryFile, manifest.Key())
+	child := &ipc.Child{Args: []string{"child",
+		"--models", cfg.Models, "--cache", cfg.Cache, "--registry", registryFile, "--provider", cfg.Provider,
 		"--threads", strconv.Itoa(cfg.Threads), "--slots", strconv.Itoa(cfg.Parallel)}}
 	defer child.Close()
 	digests := models.NewDigests(filepath.Join(cfg.Cache, "digests.json"))
@@ -70,14 +93,9 @@ func run(cfg config.Config) error {
 	// The weights are read now rather than on monbooru's first listing,
 	// which would find every model not ready yet.
 	for _, f := range models.Scan(cfg.Models) {
-		digests.Of(f)
+		_, _ = digests.Of(f)
 	}
 
-	ln, err := net.Listen("tcp", cfg.Listen)
-	if err != nil {
-		return err
-	}
-	addr := ln.Addr().String()
 	if cfg.AddrFile != "" {
 		if err := fsx.WriteFile(cfg.AddrFile, []byte(addr)); err != nil {
 			return err
@@ -114,22 +132,30 @@ func run(cfg config.Config) error {
 		}
 	case <-ctx.Done():
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// A second signal ends the process at once.
+	stop()
+	srv.StopUpscales()
+	shutdown, cancel := context.WithTimeout(context.Background(), stopGrace)
 	defer cancel()
-	_ = hs.Shutdown(shutdown)
+	if hs.Shutdown(shutdown) != nil {
+		_ = hs.Close()
+	}
 	return nil
 }
 
 // healthcheck is the container's: 0 when the worker answers /health on
-// the port it listens on.
+// the address it listens on.
 func healthcheck(getenv func(string) string) int {
 	cfg, err := config.Parse(nil, getenv)
 	if err != nil {
 		return 1
 	}
-	_, port, _ := net.SplitHostPort(cfg.Listen)
+	host, port, _ := net.SplitHostPort(cfg.Listen)
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
 	c := &http.Client{Timeout: 3 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:" + port + "/health")
+	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + "/health")
 	if err != nil {
 		return 1
 	}

@@ -21,7 +21,10 @@ import (
 	"github.com/monbooru/monworker/internal/shared/fsx"
 )
 
-var Providers = []string{"cpu", "cuda", "directml", "tensorrt", "openvino", "coreml", "coremlv2"}
+var (
+	Providers = []string{"cpu", "webgpu", "cuda", "tensorrt", "coreml", "coremlv2"}
+	replaced  = map[string]string{"directml": "webgpu", "openvino": "webgpu"}
+)
 
 type Config struct {
 	Listen string
@@ -31,6 +34,7 @@ type Config struct {
 	Models      string
 	Cache       string
 	Provider    string
+	OldProvider string
 	Threads     int
 	Parallel    int
 	Name        string
@@ -64,6 +68,9 @@ func Parse(argv []string, getenv func(string) string) (Config, error) {
 	if err := fs.Parse(argv); err != nil {
 		return c, err
 	}
+	if fs.NArg() > 0 {
+		return c, fmt.Errorf("%q is not a flag", fs.Arg(0))
+	}
 	for _, s := range []struct {
 		key string
 		dst *string
@@ -78,21 +85,27 @@ func Parse(argv []string, getenv func(string) string) (Config, error) {
 		}
 	}
 	for _, n := range []struct {
-		key string
-		dst *int
+		key, flag string
+		dst       *int
 	}{
-		{"MONWORKER_THREADS", &c.Threads}, {"MONWORKER_PARALLEL", &c.Parallel}, {"MONWORKER_IDLE_MINUTES", &c.IdleMinutes},
+		{"MONWORKER_THREADS", "-threads", &c.Threads}, {"MONWORKER_PARALLEL", "-parallel", &c.Parallel}, {"MONWORKER_IDLE_MINUTES", "-idle", &c.IdleMinutes},
 	} {
 		if v := strings.TrimSpace(getenv(n.key)); v != "" {
 			i, err := strconv.Atoi(v)
-			if err != nil || i < 0 {
+			if err != nil {
 				return c, fmt.Errorf("%s=%q is not a whole number", n.key, v)
 			}
 			*n.dst = i
 		}
+		if *n.dst < 0 {
+			return c, fmt.Errorf("%d (%s, %s) is negative", *n.dst, n.flag, n.key)
+		}
 	}
 	c.ExitOnStdinEOF = getenv("MONWORKER_EXIT_ON_STDIN_EOF") == "1"
 	c.Provider = strings.ToLower(c.Provider)
+	if now, ok := replaced[c.Provider]; ok {
+		c.OldProvider, c.Provider = c.Provider, now
+	}
 	if !slices.Contains(Providers, c.Provider) {
 		return c, fmt.Errorf("provider %q is not one of %s", c.Provider, strings.Join(Providers, ", "))
 	}
@@ -194,6 +207,9 @@ func (s *Store) Pairings() []Pairing {
 	defer s.mu.Unlock()
 	return slices.Clone(s.doc.Pairings)
 }
+
+// Check writes the file as it is: an error is one a Put would meet.
+func (s *Store) Check() error { return s.update(func(*fileDoc) {}) }
 
 func (s *Store) Put(p Pairing) error {
 	return s.update(func(d *fileDoc) {

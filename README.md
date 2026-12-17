@@ -1,6 +1,6 @@
 # monworker
 
-The Machine Learning (ONNX) worker of [monbooru](https://github.com/monbooru/monbooru): it runs the auto-tagging models, on CPU or GPU.
+The Machine Learning (ONNX) worker of [monbooru](https://github.com/monbooru/monbooru): it runs the auto-tagging models, and can run an upscaler for a plugin, on CPU or GPU.
 
 It is optional. The bundled monbooru downloads and docker images already carry it (except the -lite variants). You can run it on its own to tag on another machine.
 
@@ -71,7 +71,7 @@ services:
           devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
 ```
 
-The images are `latest` (CPU), `latest-cuda` (NVIDIA) and `latest-openvino` (Intel GPU). After launching it, approve the worker in monbooru under **Settings → Auto-Tagger**.
+The images are `latest` (CPU), `latest-cuda` (NVIDIA) and `latest-webgpu` (AMD or Intel GPU, given `/dev/dri`; also tagged `latest-openvino`). After launching it, approve the worker in monbooru under **Settings → Auto-Tagger**.
 
 | Variable | Default | |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ The images are `latest` (CPU), `latest-cuda` (NVIDIA) and `latest-openvino` (Int
 | `MONWORKER_NAME` | the host name | the name monbooru shows |
 | `MONWORKER_MODELS` | `./models` | the models directory |
 | `MONWORKER_CONFIG` | `./monworker.toml` | where its pairings are kept |
-| `MONWORKER_PROVIDER` | `cpu`; `cuda` and `openvino` in those images | `cpu`, `cuda`, `directml`, `openvino`, ... |
+| `MONWORKER_PROVIDER` | `cpu`; `cuda` and `webgpu` in those images | `cpu`, `webgpu`, `cuda`, `tensorrt`, ... |
 | `MONWORKER_THREADS` | every core | threads the models may use |
 | `MONWORKER_PARALLEL` | 4 | images tagged at once |
 | `MONWORKER_IDLE_MINUTES` | 15 | minutes unused before the models are unloaded and the memory, VRAM included, is given back; 0 is half a minute |

@@ -1,15 +1,17 @@
 package models
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/logx"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
@@ -43,20 +45,22 @@ type Profile struct {
 	OutputIndex int `json:"output_index,omitempty"`
 }
 
-func (p Profile) Fingerprint() string {
-	data, err := json.Marshal(p)
-	if err != nil {
-		return ""
+type axisValue struct {
+	key, value string
+	allowed    []string
+}
+
+func (p Profile) checkAxes(axes ...axisValue) error {
+	for _, axis := range axes {
+		if !slices.Contains(axis.allowed, axis.value) {
+			return fmt.Errorf("profile %q: bad %s %q", p.Name, axis.key, axis.value)
+		}
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:8])
+	return nil
 }
 
 func (p Profile) validate() error {
-	for _, axis := range []struct {
-		key, value string
-		allowed    []string
-	}{
+	if err := p.checkAxes([]axisValue{
 		{"layout", p.Layout, []string{"nhwc", "nchw"}},
 		{"channels", p.Channels, []string{"rgb", "bgr"}},
 		{"normalize", p.Normalize, []string{"none", "div255", "imagenet", "clip", "mean_std"}},
@@ -64,10 +68,8 @@ func (p Profile) validate() error {
 		{"activation", p.Activation, []string{"sigmoid_in_model", "logits"}},
 		{"label_format", p.LabelFormat, []string{"csv", "txt", "json"}},
 		{"category_scheme", p.CategoryScheme, []string{worker.SchemeWD14Numeric, worker.SchemeSingleGeneral, worker.SchemeNameString}},
-	} {
-		if !slices.Contains(axis.allowed, axis.value) {
-			return fmt.Errorf("profile %q: bad %s %q", p.Name, axis.key, axis.value)
-		}
+	}...); err != nil {
+		return err
 	}
 	custom := p.NormMean != nil || p.NormStd != nil || p.NormScale != 0
 	switch {
@@ -98,17 +100,41 @@ func ResolveProfile(modelPath, taggerName, tagsFile string) (Profile, error) {
 	if heur := heuristicProfile(tagsFile); heur != nil {
 		mergeProfile(&merged, *heur)
 	}
-	if stock, ok := parseStockProfile(modelPath, taggerName); ok {
-		mergeProfile(&merged, stock)
-	}
-	if sidecar, ok := parseSidecarProfile(modelPath, taggerName); ok {
-		mergeProfile(&merged, sidecar)
+	if err := merged.layer(modelPath); err != nil {
+		return Profile{}, err
 	}
 	merged.canonicalLabelFormat()
 	if err := merged.validate(); err != nil {
 		return Profile{}, err
 	}
 	return merged, nil
+}
+
+func (p *Profile) layer(modelPath string) error {
+	if stock, ok := parseStockProfile(modelPath, p.Name); ok {
+		mergeProfile(p, stock)
+	}
+	sidecar, ok, err := parseSidecarProfile(modelPath, p.Name)
+	if ok {
+		mergeProfile(p, sidecar)
+	}
+	return err
+}
+
+// TilePad is what each side of an upscaler's tile takes from its
+// neighbours, in input pixels, and the output leaves out.
+const TilePad = 32
+
+func resolveUpscaler(modelPath, name string) (Profile, error) {
+	p := Profile{Name: name, InputSize: 512 + 2*TilePad, Layout: "nchw", Channels: "rgb", Normalize: "div255", FillColor: &[3]uint8{0xff, 0xff, 0xff}}
+	if err := p.layer(modelPath); err != nil {
+		return p, err
+	}
+	return p, p.checkAxes(
+		axisValue{"layout", p.Layout, []string{"nhwc", "nchw"}},
+		axisValue{"channels", p.Channels, []string{"rgb", "bgr"}},
+		axisValue{"normalize", p.Normalize, []string{"none", "div255"}},
+	)
 }
 
 // The first label formats were named after the model that used them.
@@ -132,7 +158,11 @@ func heuristicProfile(tagsFile string) *Profile {
 	if !ok {
 		return nil
 	}
-	p, ok := parseStockProfile("", name)
+	data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, stockProfile))
+	if err != nil {
+		return nil
+	}
+	p, ok, _ := parseProfileDoc(data, "embedded "+name)
 	if !ok {
 		return nil
 	}
@@ -186,16 +216,28 @@ func parseStockProfile(modelPath, taggerName string) (Profile, bool) {
 	if err != nil {
 		return Profile{}, false
 	}
-	return parseProfileDoc(data, source)
+	p, ok, err := parseProfileDoc(data, source)
+	if err != nil {
+		logx.Warnf("models: %s profile: %v", source, err)
+	}
+	return p, ok
 }
 
-func parseSidecarProfile(modelPath, taggerName string) (Profile, bool) {
+// parseSidecarProfile's error is of a file that is there and cannot be read.
+func parseSidecarProfile(modelPath, taggerName string) (Profile, bool, error) {
 	p := filepath.Join(modelPath, taggerName, "tagger.json")
 	data, err := os.ReadFile(p)
-	if err != nil {
-		return Profile{}, false
+	if errors.Is(err, fs.ErrNotExist) {
+		return Profile{}, false, nil
 	}
-	return parseProfileDoc(data, p)
+	if err != nil {
+		return Profile{}, false, err
+	}
+	profile, ok, err := parseProfileDoc(data, p)
+	if err != nil {
+		err = fmt.Errorf("tagger.json: %w", err)
+	}
+	return profile, ok, err
 }
 
 type profileDoc struct {
@@ -203,21 +245,21 @@ type profileDoc struct {
 	Profile Profile `json:"profile"`
 }
 
-func parseProfileDoc(data []byte, source string) (Profile, bool) {
+// parseProfileDoc passes over a document of another schema version.
+func parseProfileDoc(data []byte, source string) (Profile, bool, error) {
 	var doc profileDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		logx.Warnf("tagger: %s profile parse failed: %v", source, err)
-		return Profile{}, false
+		return Profile{}, false, err
 	}
 	if doc.Version != profileSchemaVersion {
-		logx.Warnf("tagger: %s profile schema version %d unsupported (want %d)", source, doc.Version, profileSchemaVersion)
-		return Profile{}, false
+		logx.Warnf("models: %s profile schema version %d unsupported (want %d)", source, doc.Version, profileSchemaVersion)
+		return Profile{}, false, nil
 	}
-	return doc.Profile, true
+	return doc.Profile, true, nil
 }
 
 func SidecarProfileFields(modelPath, taggerName string) []string {
-	sidecar, ok := parseSidecarProfile(modelPath, taggerName)
+	sidecar, ok, _ := parseSidecarProfile(modelPath, taggerName)
 	if !ok {
 		return nil
 	}
@@ -228,8 +270,4 @@ func SidecarProfileFields(modelPath, taggerName string) []string {
 		}
 	}
 	return out
-}
-
-func ProfileExportDoc(p Profile) ([]byte, error) {
-	return json.MarshalIndent(profileDoc{Version: profileSchemaVersion, Profile: p}, "", "  ")
 }

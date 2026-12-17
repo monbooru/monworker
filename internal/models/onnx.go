@@ -5,22 +5,29 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 )
 
-// InputDims reads the dimensions of a model's first graph input that
-// is not an initializer, as the runtime lists its inputs, without loading
-// the weights: an unnamed dimension reads -1.
-func InputDims(path string) ([]int64, error) {
+// Port is an input or an output of a model; a dimension it does not fix
+// reads -1.
+type Port struct {
+	Name string
+	Dims []int64
+}
+
+// Ports reads a model's first graph input that is not an initializer, as
+// the runtime lists its inputs, and its outputs, without loading the weights.
+func Ports(path string) (input Port, outputs []Port, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return input, nil, err
 	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return input, nil, err
 	}
-	var inputs []pbField
+	var inputs []Port
 	initializers := map[string]bool{}
 	err = eachField(f, 0, fi.Size(), func(m pbField) error {
 		if m.num != 7 || m.wire != 2 { // ModelProto.graph
@@ -41,29 +48,28 @@ func InputDims(path string) ([]int64, error) {
 					return err
 				})
 			case 11: // GraphProto.input
-				inputs = append(inputs, g)
+				p, err := readPort(f, g)
+				inputs = append(inputs, p)
+				return err
+			case 12: // GraphProto.output
+				p, err := readPort(f, g)
+				outputs = append(outputs, p)
+				return err
 			}
 			return nil
 		})
 	})
 	if err != nil {
-		return nil, err
+		return input, nil, err
 	}
-	for _, in := range inputs {
-		name, dims, err := valueInfoDims(f, in)
-		if err != nil {
-			return nil, err
-		}
-		if !initializers[name] {
-			return dims, nil
-		}
+	i := slices.IndexFunc(inputs, func(p Port) bool { return !initializers[p.Name] })
+	if i < 0 || len(outputs) == 0 {
+		return input, nil, errors.New("the onnx model has no input or output")
 	}
-	return nil, errors.New("onnx model has no input")
+	return inputs[i], outputs, nil
 }
 
-func valueInfoDims(r io.ReaderAt, vi pbField) (string, []int64, error) {
-	var name string
-	var dims []int64
+func readPort(r io.ReaderAt, vi pbField) (p Port, err error) {
 	sub := func(f pbField, num int, fn func(pbField) error) error {
 		return eachField(r, f.start, f.end, func(g pbField) error {
 			if g.num == num && g.wire == 2 {
@@ -72,11 +78,11 @@ func valueInfoDims(r io.ReaderAt, vi pbField) (string, []int64, error) {
 			return nil
 		})
 	}
-	err := eachField(r, vi.start, vi.end, func(f pbField) error {
+	err = eachField(r, vi.start, vi.end, func(f pbField) error {
 		var err error
 		switch {
 		case f.num == 1 && f.wire == 2:
-			name, err = readString(r, f)
+			p.Name, err = readString(r, f)
 		case f.num == 2 && f.wire == 2:
 			err = sub(f, 1, func(tensor pbField) error {
 				return sub(tensor, 2, func(shape pbField) error {
@@ -88,7 +94,7 @@ func valueInfoDims(r io.ReaderAt, vi pbField) (string, []int64, error) {
 							}
 							return nil
 						})
-						dims = append(dims, d)
+						p.Dims = append(p.Dims, d)
 						return err
 					})
 				})
@@ -96,7 +102,7 @@ func valueInfoDims(r io.ReaderAt, vi pbField) (string, []int64, error) {
 		}
 		return err
 	})
-	return name, dims, err
+	return p, err
 }
 
 // pbField is one protobuf field: a varint's value, or the byte range of a
@@ -116,6 +122,10 @@ func eachField(r io.ReaderAt, start, end int64, fn func(pbField) error) error {
 			return err
 		}
 		f := pbField{num: int(key >> 3), wire: int(key & 7), start: next}
+		// No field is number 0, which a run of zeros would read as for ever.
+		if f.num == 0 {
+			return errBadProto
+		}
 		switch f.wire {
 		case 0:
 			f.val, f.end, err = readVarint(r, next)
@@ -167,7 +177,7 @@ func readString(r io.ReaderAt, f pbField) (string, error) {
 	return string(b), err
 }
 
-func InputSize(dims []int64, layout string) int {
+func inputSize(dims []int64, layout string) int {
 	if len(dims) != 4 {
 		return 0
 	}

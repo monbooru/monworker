@@ -1,7 +1,9 @@
 package models
 
 import (
+	"cmp"
 	"encoding/json"
+	"io/fs"
 	"net/url"
 	"os"
 	"path"
@@ -15,7 +17,6 @@ import (
 )
 
 const (
-	catalogSchemaVersion  = 1
 	dispatchSchemaVersion = 1
 
 	modelManifest = "model.json"
@@ -23,17 +24,18 @@ const (
 	stockDispatch = "dispatch_default.json"
 )
 
-type modelDoc struct {
-	Version int `json:"version"`
-	worker.CatalogEntry
-}
-
-func Builtin(name string) bool { return slices.Contains(registry.Taggers, name) }
-
-// stockFile reads one of a tagger's stock files: the embedded copy for a
-// tagger the catalog ships, whatever its folder holds, else the folder's.
+// stockFile reads one of a model's stock files, whatever its folder
+// holds: the copy received with the registry's manifest, then the embedded
+// copy for a tagger the catalog ships, else the folder's.
 func stockFile(modelsDir, name, file string) ([]byte, string, error) {
-	if Builtin(name) {
+	if registry.Kept.Has(name) {
+		data, ok := registry.Kept.File(name, file)
+		if !ok {
+			return nil, "received " + name, fs.ErrNotExist
+		}
+		return data, "received " + name, nil
+	}
+	if registry.Embeds(name) {
 		data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, file))
 		return data, "embedded " + name, err
 	}
@@ -47,29 +49,52 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 	if err != nil {
 		return worker.CatalogEntry{}, false
 	}
-	var doc modelDoc
+	var doc worker.ModelFile
 	if err := json.Unmarshal(data, &doc); err != nil {
 		logx.Warnf("models: %s: parse failed: %v", source, err)
 		return worker.CatalogEntry{}, false
 	}
-	if doc.Version != catalogSchemaVersion {
-		logx.Warnf("models: %s: schema version %d unsupported (want %d)", source, doc.Version, catalogSchemaVersion)
+	if doc.Version != registry.ModelVersion {
+		logx.Warnf("models: %s: schema version %d unsupported (want %d)", source, doc.Version, registry.ModelVersion)
 		return worker.CatalogEntry{}, false
 	}
-	doc.Name = name
-	return doc.CatalogEntry, true
+	e := doc.Entry(name)
+	e.Registry = registry.Sums(name)
+	return e, true
 }
 
-// Catalog lists the models the worker knows how to fetch: the embedded
-// ones, then any folder carrying a model.json. Each entry's Command
-// fetches what its folder still misses.
+// KindOf is the kind name's model.json gives; a folder without one is a
+// tagger.
+func KindOf(modelsDir, name string) string { return modelDoc(modelsDir, name).Kind }
+
+func modelDoc(modelsDir, name string) worker.ModelFile {
+	var doc worker.ModelFile
+	if data, _, err := stockFile(modelsDir, name, modelManifest); err == nil {
+		_ = json.Unmarshal(data, &doc)
+	}
+	doc.Kind = cmp.Or(doc.Kind, worker.KindTagger)
+	return doc
+}
+
+// Listed returns name's entry of the catalog the worker ships, or of one
+// received with the registry's manifest and not withdrawn since.
+func Listed(name string) (worker.CatalogEntry, bool) {
+	if !registry.Embeds(name) && !slices.Contains(registry.Kept.Taggers(), name) && !slices.Contains(registry.Kept.Upscalers(), name) {
+		return worker.CatalogEntry{}, false
+	}
+	return loadModelDoc("", name)
+}
+
+// Catalog lists the models the worker can fetch: the embedded taggers, those
+// received with the registry's manifest, then any folder with a model.json.
+// Each entry's Command fetches what its folder still misses.
 func Catalog(modelsDir string) []worker.CatalogEntry {
 	var out []worker.CatalogEntry
 	add := func(e worker.CatalogEntry) {
 		e.Command = missing(e, filepath.Join(modelsDir, e.Name)).hostCommand()
 		out = append(out, e)
 	}
-	for _, name := range registry.Taggers {
+	for _, name := range slices.Concat(registry.Taggers, registry.Kept.Taggers(), registry.Kept.Upscalers()) {
 		if e, ok := loadModelDoc(modelsDir, name); ok {
 			add(e)
 		}
@@ -77,7 +102,7 @@ func Catalog(modelsDir string) []worker.CatalogEntry {
 	if dirs, err := os.ReadDir(modelsDir); err == nil {
 		for _, d := range dirs {
 			name := d.Name()
-			if Builtin(name) || ValidateName(name) != nil {
+			if registry.Embeds(name) || registry.Kept.Has(name) || ValidateName(name) != nil {
 				continue
 			}
 			if e, ok := loadModelDoc(modelsDir, name); ok {
@@ -94,11 +119,22 @@ func missing(c worker.CatalogEntry, dir string) catalogEntry {
 	out := catalogEntry(c)
 	out.Files = nil
 	for _, f := range c.Files {
-		if !regularFile(filepath.Join(dir, f.Filename)) && !regularFile(filepath.Join(dir, downloadName(f.URL))) {
+		if heldAs(dir, f) == "" {
 			out.Files = append(out.Files, f)
 		}
 	}
 	return out
+}
+
+// heldAs is the name dir holds f under, its own or that of its address; empty
+// when dir has neither.
+func heldAs(dir string, f worker.CatalogFile) string {
+	for _, name := range []string{f.Filename, downloadName(f.URL)} {
+		if regularFile(filepath.Join(dir, name)) {
+			return name
+		}
+	}
+	return ""
 }
 
 func downloadName(raw string) string {
@@ -126,7 +162,7 @@ func (c catalogEntry) hostCommand() string {
 	}
 	steps := []string{"mkdir -p " + shellSingleQuote(c.Name)}
 	for _, f := range c.Files {
-		steps = append(steps, "curl -L "+auth+"-o "+shellSingleQuote(c.Name+"/"+f.Filename)+" "+shellSingleQuote(f.URL))
+		steps = append(steps, "curl -fL "+auth+"-o "+shellSingleQuote(c.Name+"/"+f.Filename)+" "+shellSingleQuote(f.URL))
 	}
 	return strings.Join(steps, " && \\\n")
 }

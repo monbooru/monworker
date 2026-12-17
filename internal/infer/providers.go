@@ -1,23 +1,19 @@
 package infer
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 
-	"github.com/monbooru/monworker/internal/models"
 	"github.com/monbooru/monworker/internal/shared/logx"
 	ort "github.com/yalue/onnxruntime_go"
 )
 
-func directmlDeviceID() int {
-	return parseDirectMLDeviceID(os.Getenv("MONWORKER_DIRECTML_DEVICE_ID"))
-}
-
-// The caller must run a non-nil cleanup to free the provider options. An
-// empty cacheDir skips the compile cache.
-func appendExecutionProvider(opts *ort.SessionOptions, provider, cacheDir string) (cleanup func(), err error) {
+// The caller must run a non-nil cleanup to free the provider options.
+func appendExecutionProvider(opts *ort.SessionOptions, provider string) (cleanup func(), err error) {
 	switch provider {
 	case "cpu", "":
 		return nil, nil
@@ -52,18 +48,6 @@ func appendExecutionProvider(opts *ort.SessionOptions, provider, cacheDir string
 			return nil, fmt.Errorf("append cuda provider: %w", err)
 		}
 		return func() { _ = cudaOpts.Destroy() }, nil
-	case "directml":
-		// DirectML requires the memory pattern off and sequential execution.
-		if err := opts.SetMemPattern(false); err != nil {
-			return nil, fmt.Errorf("set directml mem pattern: %w", err)
-		}
-		if err := opts.SetExecutionMode(ort.ExecutionModeSequential); err != nil {
-			return nil, fmt.Errorf("set directml execution mode: %w", err)
-		}
-		if err := opts.AppendExecutionProviderDirectML(directmlDeviceID()); err != nil {
-			return nil, fmt.Errorf("append directml provider: %w", err)
-		}
-		return nil, nil
 	case "tensorrt":
 		trtOpts, err := ort.NewTensorRTProviderOptions()
 		if err != nil {
@@ -78,28 +62,8 @@ func appendExecutionProvider(opts *ort.SessionOptions, provider, cacheDir string
 			return nil, fmt.Errorf("append tensorrt provider: %w", err)
 		}
 		return func() { _ = trtOpts.Destroy() }, nil
-	case "openvino":
-		openvinoOpts := map[string]string{
-			"device_type": "GPU",
-		}
-		if cacheDir != "" {
-			loadCfg := map[string]any{
-				"GPU": map[string]string{
-					"CACHE_DIR":           cacheDir,
-					"EXECUTION_MODE_HINT": "ACCURACY",
-					"PERFORMANCE_HINT":    "LATENCY",
-				},
-			}
-			loadCfgJSON, err := json.Marshal(loadCfg)
-			if err != nil {
-				return nil, fmt.Errorf("marshal openvino load_config: %w", err)
-			}
-			openvinoOpts["load_config"] = string(loadCfgJSON)
-		}
-		if err := opts.AppendExecutionProviderOpenVINO(openvinoOpts); err != nil {
-			return nil, fmt.Errorf("append openvino provider: %w", err)
-		}
-		return nil, nil
+	case "webgpu":
+		return nil, appendWebGPU(opts)
 	case "coreml":
 		if err := opts.AppendExecutionProviderCoreML(0); err != nil {
 			return nil, fmt.Errorf("append coreml provider: %w", err)
@@ -115,24 +79,41 @@ func appendExecutionProvider(opts *ort.SessionOptions, provider, cacheDir string
 	}
 }
 
-// newDirectMLSession clears allowzero on the Reshapes the EP would mis-size,
-// which reads the same since their shape holds no 0, and builds the session
-// from that copy; the weights still load from the model's folder.
-func newDirectMLSession(path string, inputs, outputs []string, opts *ort.SessionOptions) (*ort.DynamicAdvancedSession, error) {
-	offsets, err := models.AllowZeroOffsets(path)
-	if err != nil || len(offsets) == 0 {
-		return ort.NewDynamicAdvancedSession(path, inputs, outputs, opts)
+func registerWebGPU() error {
+	path := webgpuLibPath()
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("webgpu needs %s, which is not there", path)
 	}
-	data, err := os.ReadFile(path)
+	if _, set := os.LookupEnv("VK_LOADER_DRIVERS_DISABLE"); !set {
+		_ = os.Setenv("VK_LOADER_DRIVERS_DISABLE", "*lvp*")
+	}
+	if err := ort.RegisterExecutionProviderLibrary("webgpu", path); err != nil {
+		return registerError(path, err, runtime.GOOS == "windows")
+	}
+	return nil
+}
+
+func appendWebGPU(opts *ort.SessionOptions) error {
+	devices, err := ort.GetEpDevices()
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("list the webgpu devices: %w", err)
 	}
-	for _, off := range offsets {
-		data[off] = 0
+	i := slices.IndexFunc(devices, func(d ort.EpDevice) bool { return d.EpName() == "WebGpuExecutionProvider" })
+	if i < 0 {
+		return errors.New("webgpu lists no device")
 	}
-	if err := opts.AddSessionConfigEntry("session.model_external_initializers_file_folder_path", filepath.Dir(path)); err != nil {
-		return nil, fmt.Errorf("ort session config: %w", err)
+	return opts.AppendExecutionProviderV2(devices[i:i+1], webgpuOptions(os.Getenv("MONWORKER_WEBGPU_DEVICE_ID")))
+}
+
+func webgpuOptions(device string) map[string]string {
+	o := map[string]string{"storageBufferCacheMode": "simple"}
+	if device == "" {
+		return o
 	}
-	logx.Infof("infer: %s: allowzero cleared on %d Reshape nodes for directml", filepath.Base(filepath.Dir(path)), len(offsets))
-	return ort.NewDynamicAdvancedSessionWithONNXData(data, inputs, outputs, opts)
+	if id, err := strconv.Atoi(device); err != nil || id < 0 {
+		logx.Warnf("infer: invalid MONWORKER_WEBGPU_DEVICE_ID %q, letting webgpu pick the card", device)
+		return o
+	}
+	o["adapterIndex"] = device
+	return o
 }

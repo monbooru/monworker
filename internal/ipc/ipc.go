@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,6 +25,8 @@ const (
 	MethodReleaseIdle
 	MethodShutdown
 	MethodCancel
+	MethodUnload
+	MethodUpscale
 )
 
 // TokenEnv carries the spawn secret: the environment, not argv, since
@@ -32,12 +35,17 @@ const TokenEnv = "MONWORKER_IPC_TOKEN"
 
 const handshakeTimeout = 5 * time.Second
 
+// ErrDeviceLost fails every call after the device is lost: it answers no
+// more, and only a new child gets another.
+var ErrDeviceLost = errors.New("the GPU device is lost")
+
 // RunRequest is one call: Frames, each a Size x Size RGB8 square, through
 // each of Models, which share that input.
 type RunRequest struct {
-	Models []string
-	Size   int
-	Frames [][]byte
+	Models      []string
+	Size        int
+	Frames      [][]byte
+	Interactive bool
 }
 
 // FrameScores is one frame through one model: the label indexes at or
@@ -53,26 +61,43 @@ type RunResponse struct {
 	Results [][]FrameScores
 }
 
+// UpscaleRequest is one tile, a Size x Size RGB8 square.
+type UpscaleRequest struct {
+	Model       string
+	Size        int
+	Tile        []byte
+	Interactive bool
+}
+
+// UpscaleResponse is the whole tile, an RGB8 square of Size pixels times
+// the model's scale.
+type UpscaleResponse struct {
+	Pix []byte
+}
+
 type Status struct {
-	Loaded   []string
-	Provider string
-	InUse    bool
-	LastUsed time.Time
+	Loaded []string
+	InUse  bool
 }
 
 type Request struct {
 	ID        uint64
 	Method    Method
 	Run       *RunRequest
+	Upscale   *UpscaleRequest
 	IdleAfter time.Duration
+	Model     string
 }
 
 type Response struct {
 	ID       uint64
 	Run      *RunResponse
+	Upscale  *UpscaleResponse
 	Status   *Status
 	Released bool
 	Err      string
+	// Lost asks the front to stop the child.
+	Lost bool
 }
 
 type hello struct{ Token string }
@@ -152,6 +177,7 @@ type Conn struct {
 	pending map[uint64]chan Response
 	err     error
 	done    chan struct{}
+	exit    error
 }
 
 func NewConn(c net.Conn) *Conn {
@@ -160,7 +186,14 @@ func NewConn(c net.Conn) *Conn {
 	return ic
 }
 
-func (c *Conn) Done() <-chan struct{} { return c.done }
+func (c *Conn) gone() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}
 
 func (c *Conn) readLoop() {
 	defer close(c.done)
@@ -193,7 +226,8 @@ func (c *Conn) send(req Request) error {
 }
 
 // Call returns ctx's error on a cancel, which the child is told of, and
-// any other error when the connection is gone.
+// any other error when the connection is gone. A cancelled tile returns once
+// the child is done with it: two at once would take twice its gigabytes.
 func (c *Conn) Call(ctx context.Context, req Request) (Response, error) {
 	ch := make(chan Response, 1)
 	c.mu.Lock()
@@ -215,17 +249,24 @@ func (c *Conn) Call(ctx context.Context, req Request) (Response, error) {
 		_ = c.Close()
 		return Response{}, fmt.Errorf("ipc write: %w", err)
 	}
+	var resp Response
+	var ok bool
 	select {
-	case resp, ok := <-ch:
-		if !ok {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return Response{}, c.err
-		}
-		return resp, nil
+	case resp, ok = <-ch:
 	case <-ctx.Done():
-		forget()
 		_ = c.send(Request{ID: req.ID, Method: MethodCancel})
-		return Response{}, ctx.Err()
+		if req.Method != MethodUpscale {
+			forget()
+			return Response{}, ctx.Err()
+		}
+		if _, ok = <-ch; ok {
+			return Response{}, ctx.Err()
+		}
 	}
+	if !ok {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return Response{}, c.err
+	}
+	return resp, nil
 }
