@@ -141,11 +141,14 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 	return resp, nil
 }
 
+var lostPhrases = []string{"device] is lost", "device is lost", "device was lost", "device lost"}
+
 // lostDevice records err when it says the device is lost, and returns the
 // first such error once one was seen.
 func (e *Engine) lostDevice(err error) error {
 	if err != nil {
-		if msg := strings.ToLower(err.Error()); strings.Contains(msg, "device") && strings.Contains(msg, "lost") {
+		msg := strings.ToLower(err.Error())
+		if slices.ContainsFunc(lostPhrases, func(p string) bool { return strings.Contains(msg, p) }) {
 			lost := fmt.Errorf("%w: %v", ipc.ErrDeviceLost, err)
 			e.lost.CompareAndSwap(nil, &lost)
 		}
@@ -242,7 +245,7 @@ func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
 		delete(e.loading, name)
 		e.idle.Broadcast()
 		if err != nil {
-			return nil, fmt.Errorf("model %q: %w", name, err)
+			return nil, fmt.Errorf("model %q: %w", name, cmp.Or(e.lostDevice(err), err))
 		}
 		e.sessions[name] = s
 		// The load let an unload or another call change the sessions.

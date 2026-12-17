@@ -1,6 +1,7 @@
 package infer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
+	"github.com/monbooru/monworker/internal/onnxtest"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
@@ -149,6 +151,22 @@ func TestALostDeviceFailsEveryCallAfterIt(t *testing.T) {
 	}
 	if _, err := e.Upscale(context.Background(), ipc.UpscaleRequest{Model: "x4", Size: 2, Tile: make([]byte, 12)}); !errors.Is(err, ipc.ErrDeviceLost) {
 		t.Errorf("an upscale after the loss: %v", err)
+	}
+}
+
+func TestALostDeviceAtTheLoadFailsEveryCallAfterIt(t *testing.T) {
+	requireORT(t)
+	dir := t.TempDir()
+	lost := bytes.Replace(onnxtest.Tagger(4, 3), []byte("GlobalAveragePool"), []byte("[Device] is lost."), 1)
+	writeFile(t, filepath.Join(dir, "t", "model.onnx"), string(lost))
+	writeFile(t, filepath.Join(dir, "t", "tags.csv"), threeLabels)
+	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 1})
+	defer e.ReleaseIdle(0)
+	for _, call := range []string{"the load", "the next call"} {
+		_, err := e.Run(context.Background(), ipc.RunRequest{Models: []string{"t"}, Size: 4, Frames: [][]byte{make([]byte, 48)}})
+		if !errors.Is(err, ipc.ErrDeviceLost) {
+			t.Errorf("%s: %v", call, err)
+		}
 	}
 }
 
