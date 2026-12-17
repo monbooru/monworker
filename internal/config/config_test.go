@@ -43,6 +43,19 @@ func TestParseRefusesWhatCannotRun(t *testing.T) {
 	}
 }
 
+func TestAProviderWebGPUReplacesStillParses(t *testing.T) {
+	for in, old := range map[string]string{"DirectML": "directml", "openvino": "openvino", "webgpu": "", "cuda": ""} {
+		c, err := Parse(nil, env(map[string]string{"MONWORKER_PROVIDER": in}))
+		want := "webgpu"
+		if in == "cuda" {
+			want = "cuda"
+		}
+		if err != nil || c.Provider != want || c.OldProvider != old {
+			t.Errorf("%s: provider %q in place of %q, %v", in, c.Provider, c.OldProvider, err)
+		}
+	}
+}
+
 func TestAMonbooruAddressWithoutASchemeIsHTTP(t *testing.T) {
 	for in, want := range map[string]string{
 		"127.0.0.1:8455":   "http://127.0.0.1:8455",

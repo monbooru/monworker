@@ -39,6 +39,20 @@ func sharedLibPath() string {
 	return name
 }
 
+func webgpuLibPath() string {
+	name := "libonnxruntime_providers_webgpu.so"
+	if runtime.GOOS == "windows" {
+		name = "onnxruntime_providers_webgpu.dll"
+	}
+	if dir := desktop.ExeDir(); dir != "" {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	return filepath.Join(filepath.Dir(sharedLibPath()), name)
+}
+
 // MissingRuntimeLibrary says what is wrong with the library sharedLibPath
 // found, "" when it is there. Only an ORT_LIB_PATH that is not there is
 // sure to fail: a bare name still goes to the system's loader.

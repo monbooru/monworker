@@ -61,6 +61,12 @@ func run(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	if cfg.OldProvider != "" {
+		logx.Infof("config: %s is now %s", cfg.OldProvider, cfg.Provider)
+	}
+	if os.Getenv("MONWORKER_DIRECTML_DEVICE_ID") != "" {
+		logx.Warnf("config: MONWORKER_DIRECTML_DEVICE_ID is no longer read; MONWORKER_WEBGPU_DEVICE_ID picks the card, numbered its own way")
+	}
 	if missing := infer.MissingRuntimeLibrary(); missing != "" {
 		logx.Warnf("infer: %s", missing)
 	}
@@ -75,6 +81,7 @@ func run(cfg config.Config) error {
 	defer func() { _ = ln.Close() }()
 	addr := ln.Addr().String()
 	models.Sweep(cfg.Models)
+	_ = os.RemoveAll(filepath.Join(cfg.Cache, ".openvino-cache"))
 	registryFile := filepath.Join(filepath.Dir(cfg.File), "monworker-registry.json")
 	registry.Kept = registry.NewReceived(registryFile, manifest.Key())
 	child := &ipc.Child{Args: []string{"child",

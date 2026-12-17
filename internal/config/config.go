@@ -21,7 +21,10 @@ import (
 	"github.com/monbooru/monworker/internal/shared/fsx"
 )
 
-var Providers = []string{"cpu", "cuda", "directml", "tensorrt", "openvino", "coreml", "coremlv2"}
+var (
+	Providers = []string{"cpu", "webgpu", "cuda", "tensorrt", "coreml", "coremlv2"}
+	replaced  = map[string]string{"directml": "webgpu", "openvino": "webgpu"}
+)
 
 type Config struct {
 	Listen string
@@ -31,6 +34,7 @@ type Config struct {
 	Models      string
 	Cache       string
 	Provider    string
+	OldProvider string
 	Threads     int
 	Parallel    int
 	Name        string
@@ -99,6 +103,9 @@ func Parse(argv []string, getenv func(string) string) (Config, error) {
 	}
 	c.ExitOnStdinEOF = getenv("MONWORKER_EXIT_ON_STDIN_EOF") == "1"
 	c.Provider = strings.ToLower(c.Provider)
+	if now, ok := replaced[c.Provider]; ok {
+		c.OldProvider, c.Provider = c.Provider, now
+	}
 	if !slices.Contains(Providers, c.Provider) {
 		return c, fmt.Errorf("provider %q is not one of %s", c.Provider, strings.Join(Providers, ", "))
 	}

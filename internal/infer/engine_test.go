@@ -102,26 +102,25 @@ func TestACancelledCallLetsTheNextThatFitsGo(t *testing.T) {
 
 func TestSessionWorkersShrinkWithTheInputArea(t *testing.T) {
 	for _, tc := range []struct {
-		provider        string
 		parallel, input int
 		want            int
 	}{
-		{"cpu", 4, 448, 4},
-		{"cpu", 4, 512, 3},
-		{"cpu", 4, 1008, 1},
-		{"cuda", 8, 1008, 1},
-		{"directml", 4, 448, 1},
+		{4, 448, 4},
+		{4, 512, 3},
+		{4, 1008, 1},
+		{8, 1008, 1},
 	} {
-		if got := sessionWorkers(tc.provider, tc.parallel, tc.input); got != tc.want {
-			t.Errorf("sessionWorkers(%s, %d, %d) = %d, want %d", tc.provider, tc.parallel, tc.input, got, tc.want)
+		if got := sessionWorkers(tc.parallel, tc.input); got != tc.want {
+			t.Errorf("sessionWorkers(%d, %d) = %d, want %d", tc.parallel, tc.input, got, tc.want)
 		}
 	}
 }
 
-func TestParseDirectMLDeviceID(t *testing.T) {
-	for in, want := range map[string]int{"": 0, "2": 2, "-1": 0, "gpu": 0} {
-		if got := parseDirectMLDeviceID(in); got != want {
-			t.Errorf("parseDirectMLDeviceID(%q) = %d, want %d", in, got, want)
+func TestWebGPUOptionsTakeACardNumberOnly(t *testing.T) {
+	for in, want := range map[string]string{"": "", "0": "0", "2": "2", "-1": "", "gpu": ""} {
+		got := webgpuOptions(in)
+		if got["adapterIndex"] != want || got["storageBufferCacheMode"] != "simple" {
+			t.Errorf("webgpuOptions(%q) = %v, want card %q", in, got, want)
 		}
 	}
 }
@@ -193,7 +192,7 @@ func TestUnloadDropsTheModelAndTheNextCallLoadsItAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 4})
+	e := New(Config{ModelsDir: dir, Slots: 1, Threads: 4, Provider: os.Getenv("MONWORKER_TEST_PROVIDER")})
 	defer e.ReleaseIdle(0)
 	run := func() {
 		t.Helper()
@@ -244,7 +243,7 @@ func TestConformance_MatchesTheReferenceScores(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Run(name, func(t *testing.T) {
-			e := New(Config{ModelsDir: dir, Slots: 1, Threads: 4})
+			e := New(Config{ModelsDir: dir, Slots: 1, Threads: 4, Provider: os.Getenv("MONWORKER_TEST_PROVIDER")})
 			defer e.ReleaseIdle(0)
 			for image, ref := range doc.Images {
 				frame, size := frameOf(t, filepath.Join(evalDir, "images", image), f)

@@ -3,6 +3,7 @@ package infer
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -10,7 +11,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -256,6 +256,12 @@ func (e *Engine) init() error {
 		_ = ort.DestroyEnvironment()
 		return fmt.Errorf("ort telemetry: %w", err)
 	}
+	if e.cfg.Provider == "webgpu" {
+		if err := registerWebGPU(); err != nil {
+			_ = ort.DestroyEnvironment()
+			return err
+		}
+	}
 	e.initialized = true
 	return nil
 }
@@ -290,7 +296,7 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 	if s.size, err = f.InputSide(); err != nil {
 		return nil, err
 	}
-	workers := sessionWorkers(e.cfg.Provider, e.cfg.Slots, s.size)
+	workers := sessionWorkers(e.cfg.Slots, s.size)
 	s.threads = max(1, e.cfg.Threads/workers)
 
 	if s.opts, err = ort.NewSessionOptions(); err != nil {
@@ -315,21 +321,13 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 	if err := s.opts.SetCpuMemArena(false); err != nil {
 		return nil, fmt.Errorf("disable cpu mem arena: %w", err)
 	}
-	epCacheDir := ""
-	if e.cfg.Provider == "openvino" && e.cfg.CacheDir != "" {
-		dir := filepath.Join(e.cfg.CacheDir, ".openvino-cache")
-		if err := os.MkdirAll(dir, 0o755); err == nil {
-			epCacheDir = dir
-		}
-	}
-	if s.cleanup, err = appendExecutionProvider(s.opts, e.cfg.Provider, epCacheDir); err != nil {
+	if s.cleanup, err = appendExecutionProvider(s.opts, e.cfg.Provider); err != nil {
 		return nil, fmt.Errorf("append execution provider %q: %w", e.cfg.Provider, err)
 	}
-	newSession := ort.NewDynamicAdvancedSession
-	if e.cfg.Provider == "directml" {
-		newSession = newDirectMLSession
-	}
-	if s.s, err = newSession(f.ModelPath(), []string{input.Name}, []string{outputs[outIdx].Name}, s.opts); err != nil {
+	if s.s, err = ort.NewDynamicAdvancedSession(f.ModelPath(), []string{input.Name}, []string{outputs[outIdx].Name}, s.opts); err != nil {
+		if strings.Contains(err.Error(), "Failed to get a WebGPU adapter") {
+			return nil, errors.New("webgpu found no GPU to run on; on Linux it needs a Vulkan driver, and /dev/dri in a container")
+		}
 		return nil, fmt.Errorf("create the ort session: %w", err)
 	}
 	logx.Infof("infer: %s loaded on %s in %s (%d px, %d %s at once, %d %s each)", f.Name, strings.ToUpper(e.cfg.Provider),
@@ -439,13 +437,8 @@ func (e *Engine) busy() bool { return e.inUse > 0 || len(e.loading) > 0 }
 
 // The -parallel setting is for 448 px inputs. A call's memory grows with its
 // pixels, so a larger input runs fewer at once.
-func sessionWorkers(provider string, parallel, inputSize int) int {
+func sessionWorkers(parallel, inputSize int) int {
 	const refSize = 448
-	if provider == "directml" {
-		// Concurrent Run on one session crashes the EP's allocator
-		// (onnxruntime issue #22147), so its one call gets every core.
-		return 1
-	}
 	if inputSize <= refSize {
 		return parallel
 	}
@@ -515,16 +508,4 @@ func (s *session) scores(data []float32) []float32 {
 	}
 	copy(out, data)
 	return out
-}
-
-func parseDirectMLDeviceID(v string) int {
-	if v == "" {
-		return 0
-	}
-	id, err := strconv.Atoi(v)
-	if err != nil || id < 0 {
-		logx.Warnf("infer: invalid MONWORKER_DIRECTML_DEVICE_ID %q, falling back to device 0", v)
-		return 0
-	}
-	return id
 }
