@@ -337,8 +337,8 @@ func (c *Child) drop(conn *Conn, err error) error {
 	return conn.exit
 }
 
-// A busy child answers between two frames, but not while it loads a
-// model, which can take longer than a caller of /v1/info waits.
+// A child answers at once, loading a model or not; one that does not is
+// wedged.
 const statusTimeout = time.Second
 
 // Status asks the child; one that does not answer in time is given its last

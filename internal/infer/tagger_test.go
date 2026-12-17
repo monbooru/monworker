@@ -125,7 +125,7 @@ func TestAReleaseWaitsForTheIdleTimeAndTheCalls(t *testing.T) {
 	_ = scoresOf(t, e, "m")
 	e.mu.Lock()
 	if e.ReleaseIdle(0) {
-		t.Error("released under a load")
+		t.Error("released while the engine is held")
 	}
 	e.mu.Unlock()
 	if e.ReleaseIdle(time.Hour) {
@@ -198,4 +198,65 @@ func TestAChangedModelDoesNotWaitForTheCallsOfAnother(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("still waiting for the other model's call")
 	}
+}
+
+func TestALoadHoldsUpNoCallOnALoadedModel(t *testing.T) {
+	requireORT(t)
+	dir := t.TempDir()
+	installTagger(t, dir, "ready", threeLabels)
+	installTagger(t, dir, "slow", threeLabels)
+	e := New(Config{ModelsDir: dir, Threads: 2, Slots: 2})
+	defer e.ReleaseIdle(0)
+	scoresOf(t, e, "ready")
+	run := func(name string) chan error {
+		out := make(chan error, 1)
+		go func() {
+			_, err := e.Run(context.Background(), ipc.RunRequest{Models: []string{name}, Size: 8, Frames: [][]byte{orange(8)}})
+			out <- err
+		}()
+		return out
+	}
+	e.loads.Lock()
+	slow := run("slow")
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+		e.mu.Lock()
+		loading := e.loading["slow"]
+		e.mu.Unlock()
+		if loading {
+			break
+		}
+		if time.Now().After(deadline) {
+			e.loads.Unlock()
+			t.Fatal("the load did not start")
+		}
+	}
+	select {
+	case err := <-run("ready"):
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("a call on a loaded model waited for another's load")
+	}
+	if !e.Status().InUse {
+		t.Error("a load is not reported busy")
+	}
+	if e.ReleaseIdle(0) {
+		t.Error("the idle release went ahead during a load")
+	}
+	unloaded := make(chan struct{})
+	go func() {
+		e.Unload("slow")
+		close(unloaded)
+	}()
+	select {
+	case <-unloaded:
+		t.Error("the unload did not wait for the load")
+	case <-time.After(50 * time.Millisecond):
+	}
+	e.loads.Unlock()
+	if err := <-slow; err != nil {
+		t.Fatal(err)
+	}
+	<-unloaded
 }

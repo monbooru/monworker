@@ -39,6 +39,8 @@ type Engine struct {
 	inUse       int
 	initialized bool
 	sessions    map[string]*session
+	loading     map[string]bool
+	loads       sync.Mutex
 	lastUsed    time.Time
 	sinceTrim   int
 	trimTimer   *time.Timer
@@ -47,7 +49,7 @@ type Engine struct {
 func New(cfg Config) *Engine {
 	cfg.Provider = cmp.Or(cfg.Provider, "cpu")
 	cfg.Threads, cfg.Slots = max(1, cfg.Threads), max(1, cfg.Slots)
-	e := &Engine{cfg: cfg, budget: newBudget(cfg.Threads), sessions: map[string]*session{}}
+	e := &Engine{cfg: cfg, budget: newBudget(cfg.Threads), sessions: map[string]*session{}, loading: map[string]bool{}}
 	e.idle = sync.NewCond(&e.mu)
 	return e
 }
@@ -166,7 +168,8 @@ func (e *Engine) hold(ctx context.Context, names []string, kind string, size int
 }
 
 // prepare returns the sessions of names, loading what is missing and
-// reloading what changed on disk once no call runs it. Caller holds e.mu.
+// reloading what changed on disk once no call runs it. Caller holds e.mu,
+// which a load lets go of: one model loads at a time, beside the calls.
 func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
 	out := make([]*session, len(names))
 	for i, name := range names {
@@ -176,6 +179,12 @@ func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
 		f := models.Open(e.cfg.ModelsDir, name)
 		if f.Kind != kind {
 			return nil, fmt.Errorf("model %q: its kind is %s, not %s", name, f.Kind, kind)
+		}
+		if e.loading[name] {
+			for e.loading[name] {
+				e.idle.Wait()
+			}
+			return e.prepare(names, kind)
 		}
 		if s := e.sessions[name]; s != nil {
 			if s.fresh(f) {
@@ -196,12 +205,23 @@ func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
 		if f.Err != nil {
 			return nil, fmt.Errorf("model %q: %w", name, f.Err)
 		}
+		if err := e.init(); err != nil {
+			return nil, fmt.Errorf("model %q: %w", name, err)
+		}
+		e.loading[name] = true
+		e.mu.Unlock()
+		e.loads.Lock()
 		s, err := e.load(f)
+		e.loads.Unlock()
+		e.mu.Lock()
+		delete(e.loading, name)
+		e.idle.Broadcast()
 		if err != nil {
 			return nil, fmt.Errorf("model %q: %w", name, err)
 		}
 		e.sessions[name] = s
-		out[i] = s
+		// The load let an unload or another call change the sessions.
+		return e.prepare(names, kind)
 	}
 	return out, nil
 }
@@ -233,11 +253,8 @@ func (e *Engine) init() error {
 	return nil
 }
 
-// Caller holds e.mu.
+// Caller holds e.loads, not e.mu.
 func (e *Engine) load(f models.Folder) (_ *session, err error) {
-	if err := e.init(); err != nil {
-		return nil, err
-	}
 	start := time.Now()
 	s := &session{kind: f.Kind, scale: f.Scale, profile: f.Profile}
 	// Before the reads: a write landing during the load then reloads.
@@ -352,13 +369,13 @@ func (e *Engine) release(run []*session) {
 	})
 }
 
-// ReleaseIdle does not wait for a load, which holds e.mu.
+// ReleaseIdle waits for no lock: an engine someone holds is not idle.
 func (e *Engine) ReleaseIdle(after time.Duration) bool {
 	if !e.mu.TryLock() {
 		return false
 	}
 	defer e.mu.Unlock()
-	if e.inUse > 0 || time.Since(e.lastUsed) < after {
+	if e.busy() || time.Since(e.lastUsed) < after {
 		return false
 	}
 	e.teardownLocked()
@@ -370,6 +387,10 @@ func (e *Engine) Unload(name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for {
+		if e.loading[name] {
+			e.idle.Wait()
+			continue
+		}
 		s := e.sessions[name]
 		if s == nil {
 			return
@@ -402,9 +423,12 @@ func (e *Engine) Status() ipc.Status {
 	defer e.mu.Unlock()
 	return ipc.Status{
 		Loaded: slices.Sorted(maps.Keys(e.sessions)),
-		InUse:  e.inUse > 0,
+		InUse:  e.busy(),
 	}
 }
+
+// Caller holds e.mu.
+func (e *Engine) busy() bool { return e.inUse > 0 || len(e.loading) > 0 }
 
 // The -parallel setting is for 448 px inputs. A call's memory grows with its
 // pixels, so a larger input runs fewer at once.
