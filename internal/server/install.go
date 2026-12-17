@@ -117,7 +117,7 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if free, err := s.free(s.cfg.Models); err == nil && free < want.Size+worker.FreeMargin {
-		contract.WriteError(w, http.StatusInsufficientStorage, worker.CodeNoSpace, fmt.Sprintf("%s/%s needs %d bytes free and 64 MiB more, the models folder has %d", name, file, want.Size, free))
+		contract.WriteError(w, http.StatusInsufficientStorage, worker.CodeNoSpace, fmt.Sprintf("%s/%s needs %d bytes free and %d MiB more, the models folder has %d", name, file, want.Size, worker.FreeMargin>>20, free))
 		return
 	}
 	if !s.use.change(name) {
