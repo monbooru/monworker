@@ -203,7 +203,7 @@ func TestMonbooruDownIsRetried(t *testing.T) {
 	}
 }
 
-func readOnlyOffer(t *testing.T, url string) (Offer, func()) {
+func readOnlyOffer(t *testing.T, url string) Offer {
 	t.Helper()
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("every folder can be written")
@@ -214,19 +214,17 @@ func readOnlyOffer(t *testing.T, url string) (Offer, func()) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	return Offer{Monbooru: url, Name: "gpu-box", Store: store, Poll: time.Millisecond, Retry: time.Millisecond}, func() {
-		if err := os.Chmod(dir, 0o555); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
 	}
+	return Offer{Monbooru: url, Name: "gpu-box", Store: store, Poll: time.Millisecond, Retry: time.Millisecond}
 }
 
 func TestAWorkerThatCannotKeepAPairingDoesNotOffer(t *testing.T) {
 	f := &fakeMonbooru{answers: []string{"approved"}}
 	srv := httptest.NewServer(f)
 	defer srv.Close()
-	o, closeFolder := readOnlyOffer(t, srv.URL)
-	closeFolder()
+	o := readOnlyOffer(t, srv.URL)
 	o.Run(t.Context())
 	if len(f.offers) != 0 {
 		t.Errorf("%d offers", len(f.offers))
@@ -237,8 +235,7 @@ func TestAnApprovedPairingThatCannotBeKeptIsFinal(t *testing.T) {
 	f := &fakeMonbooru{answers: []string{"approved"}}
 	srv := httptest.NewServer(f)
 	defer srv.Close()
-	o, closeFolder := readOnlyOffer(t, srv.URL)
-	closeFolder()
+	o := readOnlyOffer(t, srv.URL)
 	if err := o.offer(t.Context(), srv.URL, time.Millisecond); !errors.Is(err, errNotKept) {
 		t.Errorf("offer: %v", err)
 	}

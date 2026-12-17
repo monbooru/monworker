@@ -180,7 +180,7 @@ func (s *Server) upscale(ctx context.Context, id, model string, t tiler, interac
 	out := image.NewRGBA(image.Rect(0, 0, t.width*t.scale, t.height*t.scale))
 	tiles := t.tiles()
 	for i, at := range tiles {
-		pix, err := s.upscaleTile(ctx, ipc.UpscaleRequest{Model: model, Size: t.side, Tile: t.cut(at), Interactive: interactive}, interactive)
+		pix, err := s.upscaleTile(ctx, ipc.UpscaleRequest{Model: model, Size: t.side, Tile: t.cut(at), Interactive: interactive})
 		if err != nil {
 			return err
 		}
@@ -194,12 +194,12 @@ func (s *Server) upscale(ctx context.Context, id, model string, t tiler, interac
 	return writePNG(s.upscales.path(id), out)
 }
 
-func (s *Server) upscaleTile(ctx context.Context, req ipc.UpscaleRequest, interactive bool) ([]byte, error) {
-	if err := s.upscales.tile.admit(ctx, interactive); err != nil {
+func (s *Server) upscaleTile(ctx context.Context, req ipc.UpscaleRequest) ([]byte, error) {
+	if err := s.upscales.tile.admit(ctx, req.Interactive); err != nil {
 		return nil, err
 	}
 	defer s.upscales.tile.done()
-	if err := s.queue.admit(ctx, interactive); err != nil {
+	if err := s.queue.admit(ctx, req.Interactive); err != nil {
 		return nil, err
 	}
 	defer s.queue.done()
