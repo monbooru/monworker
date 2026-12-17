@@ -85,10 +85,9 @@ func Listed(name string) (worker.CatalogEntry, bool) {
 	return loadModelDoc("", name)
 }
 
-// Catalog lists the models the worker knows how to fetch: the embedded
-// taggers, the models received with the registry's manifest, then any
-// folder carrying a model.json. Each entry's Command fetches what its folder
-// still misses.
+// Catalog lists the models the worker can fetch: the embedded taggers, those
+// received with the registry's manifest, then any folder with a model.json.
+// Each entry's Command fetches what its folder still misses.
 func Catalog(modelsDir string) []worker.CatalogEntry {
 	var out []worker.CatalogEntry
 	add := func(e worker.CatalogEntry) {

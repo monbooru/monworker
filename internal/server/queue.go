@@ -5,10 +5,9 @@ import (
 	"sync"
 )
 
-// queue admits a batch call while fewer than slots calls are in, and an
-// interactive one while fewer than slots plus extra are, so a batch that
-// fills the slots does not hold it back; a call waiting is let in by the
-// first that ends, an interactive one before every batch one.
+// queue admits a batch call while fewer than slots calls are in and an
+// interactive one while fewer than slots plus extra are, so full slots do not
+// hold it back. A call that ends lets one waiting in, interactive ones first.
 type queue struct {
 	mu          sync.Mutex
 	slots       int

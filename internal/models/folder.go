@@ -97,8 +97,8 @@ func SweepFolder(dir string) {
 	}
 }
 
-// OwnTagger reports whether the folder name of dir is a tagger of the
-// operator's: one with a label file that came with no registry file.
+// OwnTagger reports whether the folder name of dir is a tagger put in by
+// hand: one with a label file that came with no registry file.
 func OwnTagger(dir, name string) bool {
 	if registry.Kept.Has(name) || KindOf(dir, name) != worker.KindTagger {
 		return false

@@ -16,10 +16,9 @@ import (
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
-// Digests names a model by its bytes: the weights, the label file if it has
-// one and the resolved profile. A file is hashed again only when its size or
-// modification time moves, and the sums are kept in a file, so a
-// multi-GB model is read once.
+// Digests names a model by the bytes of its weights, label file if any and
+// resolved profile. A file is hashed again only when its size or modification
+// time moves, and the sums are kept in a file, so a multi-GB model is read once.
 type Digests struct {
 	mu     sync.Mutex
 	path   string
