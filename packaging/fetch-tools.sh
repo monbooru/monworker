@@ -1,13 +1,12 @@
 #!/bin/sh
-# Downloads ONNX Runtime (and DirectML on Windows) from NuGet for one
-# target into tools/; GOOS, GOARCH and the pins.env values come from the
-# environment.
+# Downloads ONNX Runtime from NuGet for one target into tools/; GOOS, GOARCH
+# and the pins.env values come from the environment.
 set -eu
 
 case "${GOOS}/${GOARCH}" in
-  linux/amd64)   rid=linux-x64;   pkg=microsoft.ml.onnxruntime;          ort_sha=$ORT_SHA256 ;;
-  linux/arm64)   rid=linux-arm64; pkg=microsoft.ml.onnxruntime;          ort_sha=$ORT_SHA256 ;;
-  windows/amd64) rid=win-x64;     pkg=microsoft.ml.onnxruntime.directml; ort_sha=$ORT_DML_SHA256 ;;
+  linux/amd64)   rid=linux-x64 ;;
+  linux/arm64)   rid=linux-arm64 ;;
+  windows/amd64) rid=win-x64 ;;
   *) echo "no runtime published for ${GOOS}/${GOARCH}" >&2; exit 1 ;;
 esac
 
@@ -17,8 +16,8 @@ verify() {
 
 nuget=https://api.nuget.org/v3-flatcontainer
 rm -rf tools /tmp/ort && mkdir -p tools/licenses/onnxruntime
-curl -fsSL -o /tmp/ort.zip "$nuget/$pkg/$ORT_VERSION/$pkg.$ORT_VERSION.nupkg"
-verify /tmp/ort.zip "$ort_sha"
+curl -fsSL -o /tmp/ort.zip "$nuget/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg"
+verify /tmp/ort.zip "$ORT_SHA256"
 unzip -q /tmp/ort.zip -d /tmp/ort
 ort_dir=/tmp/ort
 if [ "$GOOS" = windows ]; then
@@ -31,14 +30,7 @@ if [ "$GOOS" = windows ]; then
     $g = s/\x1a\x73\x50\x4f\xcf\x89\x82\x47\xb3\xe0\xdc\xe8\xc9\x04\x76\xba/\x88\x4e\x1a\x79\x86\x12\x35\x46\x9e\x92\xac\x9d\x64\x43\x31\xfc/g;
     die "onnxruntime.dll: telemetry GUIDs not found once each\n" unless $p == 1 && $g == 1;
   ' tools/onnxruntime.dll
-  verify tools/onnxruntime.dll "$ORT_DML_DLL_SHA256"
-  rm -rf /tmp/dml
-  curl -fsSL -o /tmp/dml.zip "$nuget/microsoft.ai.directml/${DIRECTML_VERSION}/microsoft.ai.directml.${DIRECTML_VERSION}.nupkg"
-  verify /tmp/dml.zip "$DIRECTML_SHA256"
-  unzip -q /tmp/dml.zip -d /tmp/dml
-  cp /tmp/dml/bin/x64-win/DirectML.dll tools/
-  mkdir -p tools/licenses/directml
-  cp /tmp/dml/LICENSE.txt /tmp/dml/LICENSE-CODE.txt /tmp/dml/ThirdPartyNotices.txt tools/licenses/directml/
+  verify tools/onnxruntime.dll "$ORT_DLL_SHA256"
 else
   cp "$ort_dir/runtimes/$rid/native/libonnxruntime.so" tools/
 fi

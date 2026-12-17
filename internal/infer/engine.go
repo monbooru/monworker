@@ -226,6 +226,8 @@ func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
 	return out, nil
 }
 
+const minRuntime = "1.31"
+
 // Caller holds e.mu.
 func (e *Engine) init() error {
 	if e.initialized {
@@ -240,8 +242,13 @@ func (e *Engine) init() error {
 			_ = os.Setenv("CUDA_CACHE_PATH", dir)
 		}
 	}
-	ort.SetSharedLibraryPath(sharedLibPath())
+	_ = os.Setenv("ORT_DISABLE_TELEMETRY", "1")
+	lib := sharedLibPath()
+	ort.SetSharedLibraryPath(lib)
 	if err := ort.InitializeEnvironment(); err != nil {
+		if strings.HasSuffix(err.Error(), "ORT API base: 2") {
+			return fmt.Errorf("%s is too old: monworker needs ONNX Runtime %s or newer", lib, minRuntime)
+		}
 		return fmt.Errorf("ort init: %w", err)
 	}
 	// Microsoft's Windows builds report to Microsoft unless told not to.
