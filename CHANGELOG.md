@@ -1,5 +1,22 @@
 # Changelog
 
+## [v1.1.0] - 2026-xx-xx
+### Added
+- A `webgpu` provider runs the models on an AMD, Intel or NVIDIA card, through Vulkan on Linux and Direct3D 12 on Windows, with a `-webgpu` image. ([#1](https://github.com/monbooru/monworker/issues/1), thanks @Mar2ck for the suggestion)
+- monbooru/monloader can install a tagger on the worker and remove it from the registry lists. (Requires monbooru>=2.0.0)
+- The worker can run an upscaler for a monbooru plugin.
+
+### Changed
+- `webgpu` replaces `directml` and `openvino`: a worker set to either runs `webgpu`, and `-openvino` is now a second name of the `-webgpu` image. `MONWORKER_WEBGPU_DEVICE_ID` picks the card in place of `MONWORKER_DIRECTML_DEVICE_ID`, and numbers the cards.
+- bumped ONNX Runtime to v1.32.0 (with telemetry turned off). A GPU runtime added by hand (`cuda` or `tensorrt` outside Docker) is now required to be 1.31 or newer.
+- A `tagger.json` that does not parse keeps its model from running, with the reason, instead of being ignored.
+
+### Fixed
+- When the worker's inference process ends during a call, such as on a missing NVIDIA DLL, the error gives its exit status and last line instead of a socket error.
+- Auto-tagging one image from monbooru no longer waits for a batch running on the same worker.
+- A model that takes long to load, such as on a first TensorRT run, is no longer stopped halfway.
+- A worker that cannot write its config folder says so and does not offer itself to monbooru, instead of being approved and offered again and again.
+
 ## [v1.0.4] - 2026-12-05
 ### Changed
 - The default mappings of pixai-v1, camie-v2 and joytag drop the labels that describe the file rather than the picture, such as `lowres`, `absurdres`, `tall_image` or `animated`. ([#265](https://github.com/monbooru/monbooru/issues/265))
