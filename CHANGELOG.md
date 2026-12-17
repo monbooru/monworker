@@ -16,6 +16,7 @@
 - Auto-tagging one image from monbooru no longer waits for a batch running on the same worker.
 - A model that takes long to load, such as on a first TensorRT run, is no longer stopped halfway.
 - A worker that cannot write its config folder says so and does not offer itself to monbooru, instead of being approved and offered again and again.
+- On Windows, a missing Visual C++ package is named in the error, instead of `The specified module could not be found`.
 
 ## [v1.0.4] - 2026-12-05
 ### Changed
