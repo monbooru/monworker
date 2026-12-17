@@ -43,7 +43,7 @@ func newUpscales(dir string) *upscales {
 	if err := os.RemoveAll(dir); err != nil {
 		logx.Warnf("upscale: %v", err)
 	}
-	return &upscales{jobs: map[string]*upscaleJob{}, dir: dir, kept: worker.UpscaleKept, batch: newQueue(1), interactive: newQueue(1), tile: newQueue(1)}
+	return &upscales{jobs: map[string]*upscaleJob{}, dir: dir, kept: worker.UpscaleKept, batch: newQueue(1, 0), interactive: newQueue(1, 0), tile: newQueue(1, 0)}
 }
 
 func (u *upscales) path(id string) string { return filepath.Join(u.dir, id+".png") }

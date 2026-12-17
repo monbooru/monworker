@@ -276,7 +276,7 @@ func TestTheCallsPriorityReachesTheChild(t *testing.T) {
 }
 
 func TestQueueLetsAnInteractiveCallPassTheBatch(t *testing.T) {
-	q := newQueue(1)
+	q := newQueue(1, 0)
 	ctx := context.Background()
 	if err := q.admit(ctx, false); err != nil {
 		t.Fatal(err)
@@ -302,8 +302,49 @@ func TestQueueLetsAnInteractiveCallPassTheBatch(t *testing.T) {
 	}
 }
 
+func TestQueueLetsAnInteractiveCallPastAFullBatch(t *testing.T) {
+	q := newQueue(1, 1)
+	ctx := context.Background()
+	if err := q.admit(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	fits, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := q.admit(fits, true); err != nil {
+		t.Fatalf("an interactive call waited for the batch: %v", err)
+	}
+	order := make(chan string, 2)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		_ = q.admit(ctx, false)
+		order <- "batch"
+		q.done()
+	})
+	time.Sleep(20 * time.Millisecond)
+	wg.Go(func() {
+		_ = q.admit(ctx, true)
+		order <- "interactive"
+		q.done()
+	})
+	time.Sleep(20 * time.Millisecond)
+	select {
+	case got := <-order:
+		t.Fatalf("%s went in past slots and extra", got)
+	default:
+	}
+	q.done()
+	if first := <-order; first != "interactive" {
+		t.Errorf("first served: %s", first)
+	}
+	q.done()
+	wg.Wait()
+	if q.in != 0 || q.busy() {
+		t.Errorf("%d calls in, busy %v, once every call is done", q.in, q.busy())
+	}
+}
+
 func TestACancelledWaiterLeavesItsSlotToTheNext(t *testing.T) {
-	q := newQueue(1)
+	q := newQueue(1, 0)
 	if err := q.admit(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
@@ -322,8 +363,8 @@ func TestACancelledWaiterLeavesItsSlotToTheNext(t *testing.T) {
 		t.Error(err)
 	}
 	q.done()
-	if q.free != 1 || q.busy() {
-		t.Errorf("%d slots free, busy %v, once every call is done", q.free, q.busy())
+	if q.in != 0 || q.busy() {
+		t.Errorf("%d calls in, busy %v, once every call is done", q.in, q.busy())
 	}
 }
 
@@ -388,5 +429,5 @@ func TestAClientThatLeavesIsNoticedWhenItsLastBytesCameApart(t *testing.T) {
 	_, _ = conn.Write(body.Bytes()[body.Len()-2:])
 	until(t, "the call to start", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.calls) == 1 })
 	_ = conn.Close()
-	until(t, "the call to stop", func() bool { s.queue.mu.Lock(); defer s.queue.mu.Unlock(); return s.queue.free == 2 })
+	until(t, "the call to stop", func() bool { s.queue.mu.Lock(); defer s.queue.mu.Unlock(); return s.queue.in == 0 })
 }

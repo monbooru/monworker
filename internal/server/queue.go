@@ -5,21 +5,26 @@ import (
 	"sync"
 )
 
-// queue admits calls up to the worker's slots; when one frees, an
-// interactive call waiting goes before every batch call.
+// queue admits a batch call while fewer than slots calls are in, and an
+// interactive one while fewer than slots plus extra are, so a batch that
+// fills the slots does not hold it back; a call waiting is let in by the
+// first that ends, an interactive one before every batch one.
 type queue struct {
 	mu          sync.Mutex
-	free        int
+	slots       int
+	extra       int
+	in          int
 	interactive []chan struct{}
 	batch       []chan struct{}
 }
 
-func newQueue(slots int) *queue { return &queue{free: slots} }
+func newQueue(slots, extra int) *queue { return &queue{slots: slots, extra: extra} }
 
 func (q *queue) admit(ctx context.Context, interactive bool) error {
 	q.mu.Lock()
-	if q.free > 0 && len(q.interactive) == 0 && (interactive || len(q.batch) == 0) {
-		q.free--
+	if interactive && len(q.interactive) == 0 && q.in < q.slots+q.extra ||
+		!interactive && len(q.interactive)+len(q.batch) == 0 && q.in < q.slots {
+		q.in++
 		q.mu.Unlock()
 		return nil
 	}
@@ -62,15 +67,17 @@ func (q *queue) drop(ch chan struct{}) bool {
 func (q *queue) done() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for _, list := range []*[]chan struct{}{&q.interactive, &q.batch} {
-		if len(*list) > 0 {
-			ch := (*list)[0]
-			*list = (*list)[1:]
-			close(ch)
-			return
-		}
+	q.in--
+	switch {
+	case len(q.interactive) > 0 && q.in < q.slots+q.extra:
+		q.in++
+		close(q.interactive[0])
+		q.interactive = q.interactive[1:]
+	case len(q.interactive) == 0 && len(q.batch) > 0 && q.in < q.slots:
+		q.in++
+		close(q.batch[0])
+		q.batch = q.batch[1:]
 	}
-	q.free++
 }
 
 func (q *queue) busy() bool {

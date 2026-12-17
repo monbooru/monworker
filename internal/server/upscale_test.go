@@ -29,7 +29,7 @@ func newUpscaler(t *testing.T, b Backend, set func(*Server)) (*worker.Client, *S
 	t.Helper()
 	var srv *Server
 	c, _, dir := newWorkerWith(t, b, func(s *Server) {
-		s.queue, srv = newQueue(1), s
+		s.queue, srv = newQueue(1, 0), s
 		if set != nil {
 			set(s)
 		}
@@ -277,7 +277,7 @@ func TestDeletingAnUpscaleStopsIt(t *testing.T) {
 	if ran > 2 {
 		t.Errorf("%d tiles ran", ran)
 	}
-	if err := s.queue.admit(ctx, false); err != nil || s.queue.free != 0 {
+	if err := s.queue.admit(ctx, false); err != nil || s.queue.in != 1 {
 		t.Errorf("the slot was not given back: %v", err)
 	}
 	files, _ := os.ReadDir(filepath.Join(s.cfg.Cache, ".upscale-cache"))
