@@ -21,37 +21,73 @@ import (
 func TestBudgetServesInTurnAndGivesBackACancelledShare(t *testing.T) {
 	b := newBudget(4)
 	ctx := context.Background()
-	if err := b.acquire(ctx, 3); err != nil {
+	if err := b.acquire(ctx, 3, false); err != nil {
 		t.Fatal(err)
 	}
 	big := make(chan error, 1)
-	go func() { big <- b.acquire(ctx, 4) }()
+	go func() { big <- b.acquire(ctx, 4, false) }()
 	time.Sleep(20 * time.Millisecond)
 
 	small, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
-	if err := b.acquire(small, 1); !errors.Is(err, context.DeadlineExceeded) {
+	if err := b.acquire(small, 1, false); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a later small call went ahead: %v", err)
 	}
 	b.release(3)
 	if err := <-big; err != nil {
 		t.Fatal(err)
 	}
-	if b.free != 0 || len(b.waiters) != 0 {
-		t.Errorf("free %d, waiters %d", b.free, len(b.waiters))
+	if b.free != 0 || len(b.batch) != 0 {
+		t.Errorf("free %d, waiters %d", b.free, len(b.batch))
+	}
+}
+
+func TestBudgetServesAnInteractiveCallBeforeTheBatch(t *testing.T) {
+	b := newBudget(4)
+	ctx := context.Background()
+	if err := b.acquire(ctx, 3, false); err != nil {
+		t.Fatal(err)
+	}
+	batch := make(chan error, 1)
+	go func() { batch <- b.acquire(ctx, 4, false) }()
+	time.Sleep(20 * time.Millisecond)
+	fits, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := b.acquire(fits, 1, true); err != nil {
+		t.Fatalf("an interactive call that fits waited for the batch: %v", err)
+	}
+	interactive := make(chan error, 1)
+	go func() { interactive <- b.acquire(ctx, 4, true) }()
+	time.Sleep(20 * time.Millisecond)
+	b.release(3)
+	b.release(1)
+	if err := <-interactive; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-batch:
+		t.Errorf("the batch call went before the interactive one: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	b.release(4)
+	if err := <-batch; err != nil {
+		t.Fatal(err)
+	}
+	if b.free != 0 || len(b.interactive)+len(b.batch) != 0 {
+		t.Errorf("free %d, waiters %d", b.free, len(b.interactive)+len(b.batch))
 	}
 }
 
 func TestACancelledCallLetsTheNextThatFitsGo(t *testing.T) {
 	b := newBudget(4)
-	if err := b.acquire(context.Background(), 3); err != nil {
+	if err := b.acquire(context.Background(), 3, false); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { _ = b.acquire(ctx, 4) }()
+	go func() { _ = b.acquire(ctx, 4, false) }()
 	time.Sleep(20 * time.Millisecond)
 	small := make(chan error, 1)
-	go func() { small <- b.acquire(context.Background(), 1) }()
+	go func() { small <- b.acquire(context.Background(), 1, false) }()
 	time.Sleep(20 * time.Millisecond)
 	cancel()
 	select {

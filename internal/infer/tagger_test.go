@@ -131,7 +131,7 @@ func TestAReleaseWaitsForTheIdleTimeAndTheCalls(t *testing.T) {
 	if e.ReleaseIdle(time.Hour) {
 		t.Error("released before the idle time")
 	}
-	_, done, err := e.hold(context.Background(), []string{"m"}, worker.KindTagger, 8)
+	_, done, err := e.hold(context.Background(), []string{"m"}, worker.KindTagger, 8, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestAChangedModelDoesNotWaitForTheCallsOfAnother(t *testing.T) {
 	e := New(Config{ModelsDir: dir, Slots: 2, Threads: 2})
 	defer e.ReleaseIdle(0)
 	_ = scoresOf(t, e, "moved")
-	_, done, err := e.hold(context.Background(), []string{"busy"}, worker.KindTagger, 8)
+	_, done, err := e.hold(context.Background(), []string{"busy"}, worker.KindTagger, 8, false)
 	if err != nil {
 		t.Fatal(err)
 	}

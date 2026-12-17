@@ -180,7 +180,7 @@ func (s *Server) upscale(ctx context.Context, id, model string, t tiler, interac
 	out := image.NewRGBA(image.Rect(0, 0, t.width*t.scale, t.height*t.scale))
 	tiles := t.tiles()
 	for i, at := range tiles {
-		pix, err := s.upscaleTile(ctx, ipc.UpscaleRequest{Model: model, Size: t.side, Tile: t.cut(at)}, interactive)
+		pix, err := s.upscaleTile(ctx, ipc.UpscaleRequest{Model: model, Size: t.side, Tile: t.cut(at), Interactive: interactive}, interactive)
 		if err != nil {
 			return err
 		}

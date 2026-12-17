@@ -262,6 +262,19 @@ func TestAGatewaysKeyLeavesTheTokenToItsHeader(t *testing.T) {
 	}
 }
 
+func TestTheCallsPriorityReachesTheChild(t *testing.T) {
+	b := &fakeBackend{}
+	c, _ := newWorker(t, b)
+	for _, p := range []string{worker.PriorityBatch, worker.PriorityInteractive} {
+		if _, err := c.Tag(context.Background(), worker.TagRequest{Models: []string{"wd"}, Priority: p, Frames: worker.FrameSpec{Size: 8}}, frames(1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(b.calls) != 2 || b.calls[0].Interactive || !b.calls[1].Interactive {
+		t.Errorf("backend got %+v", b.calls)
+	}
+}
+
 func TestQueueLetsAnInteractiveCallPassTheBatch(t *testing.T) {
 	q := newQueue(1)
 	ctx := context.Background()

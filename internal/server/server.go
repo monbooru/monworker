@@ -230,7 +230,7 @@ func (s *Server) tag(w http.ResponseWriter, r *http.Request) {
 	if err := s.queue.admit(ctx, req.Priority == worker.PriorityInteractive); err != nil {
 		return
 	}
-	resp, err := s.backend.Run(ctx, ipc.RunRequest{Models: req.Models, Size: req.Frames.Size, Frames: frames})
+	resp, err := s.backend.Run(ctx, ipc.RunRequest{Models: req.Models, Size: req.Frames.Size, Frames: frames, Interactive: req.Priority == worker.PriorityInteractive})
 	s.queue.done()
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

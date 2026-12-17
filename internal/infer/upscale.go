@@ -11,7 +11,7 @@ import (
 )
 
 func (e *Engine) Upscale(ctx context.Context, req ipc.UpscaleRequest) (ipc.UpscaleResponse, error) {
-	run, done, err := e.hold(ctx, []string{req.Model}, worker.KindUpscaler, req.Size)
+	run, done, err := e.hold(ctx, []string{req.Model}, worker.KindUpscaler, req.Size, req.Interactive)
 	if err != nil {
 		return ipc.UpscaleResponse{}, err
 	}

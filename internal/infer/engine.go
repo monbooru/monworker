@@ -104,7 +104,7 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 	if len(req.Models) == 0 {
 		return ipc.RunResponse{}, fmt.Errorf("no model named")
 	}
-	run, done, err := e.hold(ctx, req.Models, worker.KindTagger, req.Size)
+	run, done, err := e.hold(ctx, req.Models, worker.KindTagger, req.Size, req.Interactive)
 	if err != nil {
 		return ipc.RunResponse{}, err
 	}
@@ -131,7 +131,7 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 
 // hold readies the sessions of names, all of one kind, for a call of size px
 // frames and waits for its threads; done gives them back.
-func (e *Engine) hold(ctx context.Context, names []string, kind string, size int) (run []*session, done func(), err error) {
+func (e *Engine) hold(ctx context.Context, names []string, kind string, size int, interactive bool) (run []*session, done func(), err error) {
 	e.mu.Lock()
 	run, err = e.prepare(names, kind)
 	if err != nil {
@@ -155,7 +155,7 @@ func (e *Engine) hold(ctx context.Context, names []string, kind string, size int
 	}
 	e.mu.Unlock()
 
-	if err := e.budget.acquire(ctx, weight); err != nil {
+	if err := e.budget.acquire(ctx, weight, interactive); err != nil {
 		e.release(run)
 		return nil, nil, err
 	}

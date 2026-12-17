@@ -37,9 +37,10 @@ const handshakeTimeout = 5 * time.Second
 // RunRequest is one call: Frames, each a Size x Size RGB8 square, through
 // each of Models, which share that input.
 type RunRequest struct {
-	Models []string
-	Size   int
-	Frames [][]byte
+	Models      []string
+	Size        int
+	Frames      [][]byte
+	Interactive bool
 }
 
 // FrameScores is one frame through one model: the label indexes at or
@@ -57,9 +58,10 @@ type RunResponse struct {
 
 // UpscaleRequest is one tile, a Size x Size RGB8 square.
 type UpscaleRequest struct {
-	Model string
-	Size  int
-	Tile  []byte
+	Model       string
+	Size        int
+	Tile        []byte
+	Interactive bool
 }
 
 // UpscaleResponse is the whole tile, an RGB8 square of Size pixels times

@@ -13,11 +13,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/monbooru/monworker/internal/infer"
+	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
 	"github.com/monbooru/monworker/internal/onnxtest"
 	"github.com/monbooru/monworker/internal/shared/worker"
@@ -92,6 +94,22 @@ func resultOf(t *testing.T, c *worker.Client, id string) *image.RGBA {
 		t.Fatal(err)
 	}
 	return img.(*image.RGBA)
+}
+
+func TestEachTileOfAnInteractiveUpscaleSaysSo(t *testing.T) {
+	b := &fakeBackend{}
+	c, _ := newUpscaler(t, b, nil)
+	_, frame := picture(t, 1000, 700)
+	job, err := c.Upscale(context.Background(), worker.UpscaleRequest{Model: "up", Priority: worker.PriorityInteractive}, frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultOf(t, c, job.ID)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.tiles) < 2 || slices.ContainsFunc(b.tiles, func(r ipc.UpscaleRequest) bool { return !r.Interactive }) {
+		t.Errorf("%d tiles, not all interactive", len(b.tiles))
+	}
 }
 
 func TestAnUpscaleJoinsTheCoresOfItsTiles(t *testing.T) {
