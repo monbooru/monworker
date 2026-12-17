@@ -11,6 +11,9 @@ import (
 )
 
 func (e *Engine) Upscale(ctx context.Context, req ipc.UpscaleRequest) (ipc.UpscaleResponse, error) {
+	if err := e.lostDevice(nil); err != nil {
+		return ipc.UpscaleResponse{}, err
+	}
 	run, done, err := e.hold(ctx, []string{req.Model}, worker.KindUpscaler, req.Size, req.Interactive)
 	if err != nil {
 		return ipc.UpscaleResponse{}, err
@@ -25,6 +28,9 @@ func (e *Engine) Upscale(ctx context.Context, req ipc.UpscaleRequest) (ipc.Upsca
 		pix, err = readPicture(shape, data, s.size*s.scale, s.profile)
 		return err
 	})
+	if lost := e.lostDevice(err); lost != nil {
+		return ipc.UpscaleResponse{}, lost
+	}
 	if err != nil {
 		return ipc.UpscaleResponse{}, fmt.Errorf("model %q: %w", req.Model, err)
 	}

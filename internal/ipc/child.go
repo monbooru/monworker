@@ -280,9 +280,22 @@ func (c *Child) infer(ctx context.Context, req Request) (Response, error) {
 		return Response{}, c.drop(conn, err)
 	}
 	if resp.Err != "" {
+		if resp.Lost {
+			c.retire(conn)
+		}
 		return Response{}, errors.New(resp.Err)
 	}
 	return resp, nil
+}
+
+// retire stops the child of conn once its calls in flight are answered,
+// unless another call already did.
+func (c *Child) retire(conn *Conn) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn == conn {
+		c.terminate()
+	}
 }
 
 // acquire returns the live connection with c.mu held for reading,

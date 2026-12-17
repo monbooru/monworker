@@ -23,7 +23,11 @@ func TestMain(m *testing.M) {
 		crashOnTheFirstCall()
 	}
 	if os.Getenv(serveChildEnv) != "" {
-		if err := Serve(context.Background(), frontAddr(), os.Getenv(TokenEnv), stuckHandler{}); err != nil {
+		var h Handler = stuckHandler{}
+		if os.Getenv(serveChildEnv) == "lost" {
+			h = lostHandler{}
+		}
+		if err := Serve(context.Background(), frontAddr(), os.Getenv(TokenEnv), h); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -172,6 +176,38 @@ func TestACloseEndsACallThatDoesNotStop(t *testing.T) {
 	}
 	if _, err := c.Run(context.Background(), RunRequest{Size: 1}); err == nil || c.cmd != nil {
 		t.Errorf("a call after the close: %v", err)
+	}
+}
+
+type lostHandler struct{ fakeHandler }
+
+func (h lostHandler) Run(ctx context.Context, req RunRequest) (RunResponse, error) {
+	if req.Size == 2 {
+		return RunResponse{}, fmt.Errorf("%w: [Device] is lost.", ErrDeviceLost)
+	}
+	return h.fakeHandler.Run(ctx, req)
+}
+
+func TestALostDeviceFailsItsCallAndTheNextCallGetsANewChild(t *testing.T) {
+	t.Setenv(serveChildEnv, "lost")
+	c := &Child{}
+	defer c.Close()
+	if _, err := c.Run(context.Background(), RunRequest{Size: 1}); err != nil {
+		t.Fatal(err)
+	}
+	pid := c.cmd.Process.Pid
+	_, err := c.Run(context.Background(), RunRequest{Size: 2})
+	if err == nil || err.Error() != "the GPU device is lost: [Device] is lost." {
+		t.Fatalf("the call that lost the device: %v", err)
+	}
+	if c.cmd != nil {
+		t.Fatal("the child kept running on a lost device")
+	}
+	if _, err := c.Run(context.Background(), RunRequest{Size: 1}); err != nil {
+		t.Fatalf("the next call: %v", err)
+	}
+	if c.cmd.Process.Pid == pid {
+		t.Error("the next call ran in the child that lost the device")
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -33,6 +34,10 @@ const (
 const TokenEnv = "MONWORKER_IPC_TOKEN"
 
 const handshakeTimeout = 5 * time.Second
+
+// ErrDeviceLost fails every call after the device is lost: it answers no
+// more, and only a new child gets another.
+var ErrDeviceLost = errors.New("the GPU device is lost")
 
 // RunRequest is one call: Frames, each a Size x Size RGB8 square, through
 // each of Models, which share that input.
@@ -91,6 +96,8 @@ type Response struct {
 	Status   *Status
 	Released bool
 	Err      string
+	// Lost asks the front to stop the child.
+	Lost bool
 }
 
 type hello struct{ Token string }

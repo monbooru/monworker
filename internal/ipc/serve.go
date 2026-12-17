@@ -84,7 +84,7 @@ func serve(ctx context.Context, conn net.Conn, h Handler) error {
 					err = errors.New("empty request")
 				}
 				if err != nil {
-					resp = Response{ID: req.ID, Err: err.Error()}
+					resp = Response{ID: req.ID, Err: err.Error(), Lost: errors.Is(err, ErrDeviceLost)}
 				}
 				callsMu.Lock()
 				delete(calls, req.ID)

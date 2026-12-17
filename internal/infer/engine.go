@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monbooru/monworker/internal/ipc"
@@ -44,6 +45,9 @@ type Engine struct {
 	lastUsed    time.Time
 	sinceTrim   int
 	trimTimer   *time.Timer
+	// lost is the first lost-device error: the device then answers runs
+	// with no error and no output.
+	lost atomic.Pointer[error]
 }
 
 func New(cfg Config) *Engine {
@@ -106,6 +110,9 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 	if len(req.Models) == 0 {
 		return ipc.RunResponse{}, fmt.Errorf("no model named")
 	}
+	if err := e.lostDevice(nil); err != nil {
+		return ipc.RunResponse{}, err
+	}
 	run, done, err := e.hold(ctx, req.Models, worker.KindTagger, req.Size, req.Interactive)
 	if err != nil {
 		return ipc.RunResponse{}, err
@@ -120,6 +127,9 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 				return ipc.RunResponse{}, err
 			}
 			scores, err := infer(s, frame)
+			if lost := e.lostDevice(err); lost != nil {
+				return ipc.RunResponse{}, lost
+			}
 			if err != nil {
 				resp.Results[m][f].Err = err.Error()
 				continue
@@ -129,6 +139,21 @@ func (e *Engine) Run(ctx context.Context, req ipc.RunRequest) (ipc.RunResponse, 
 		}
 	}
 	return resp, nil
+}
+
+// lostDevice records err when it says the device is lost, and returns the
+// first such error once one was seen.
+func (e *Engine) lostDevice(err error) error {
+	if err != nil {
+		if msg := strings.ToLower(err.Error()); strings.Contains(msg, "device") && strings.Contains(msg, "lost") {
+			lost := fmt.Errorf("%w: %v", ipc.ErrDeviceLost, err)
+			e.lost.CompareAndSwap(nil, &lost)
+		}
+	}
+	if p := e.lost.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // hold readies the sessions of names, all of one kind, for a call of size px

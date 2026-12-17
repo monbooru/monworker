@@ -134,6 +134,24 @@ func TestARunNamingAModelThatIsNotThereIsRefused(t *testing.T) {
 	}
 }
 
+func TestALostDeviceFailsEveryCallAfterIt(t *testing.T) {
+	e := New(Config{ModelsDir: t.TempDir(), Slots: 1, Threads: 1})
+	if err := e.lostDevice(errors.New("Error running network: model.onnx: invalid input")); err != nil {
+		t.Fatalf("another run error was taken for a lost device: %v", err)
+	}
+	measured := errors.New("Error running network: buffer_manager.cc:737 Failed to download data from buffer. wgpu::MapAsyncStatus value: 4, message: [Device] is lost.")
+	if err := e.lostDevice(measured); !errors.Is(err, ipc.ErrDeviceLost) {
+		t.Fatalf("the measured loss: %v", err)
+	}
+	_, err := e.Run(context.Background(), ipc.RunRequest{Models: []string{"wd"}, Size: 2, Frames: [][]byte{make([]byte, 12)}})
+	if !errors.Is(err, ipc.ErrDeviceLost) {
+		t.Errorf("a tag call after the loss: %v", err)
+	}
+	if _, err := e.Upscale(context.Background(), ipc.UpscaleRequest{Model: "x4", Size: 2, Tile: make([]byte, 12)}); !errors.Is(err, ipc.ErrDeviceLost) {
+		t.Errorf("an upscale after the loss: %v", err)
+	}
+}
+
 func requireORT(t *testing.T) {
 	t.Helper()
 	if _, err := os.Stat(sharedLibPath()); err != nil {
