@@ -211,6 +211,26 @@ func TestALostDeviceFailsItsCallAndTheNextCallGetsANewChild(t *testing.T) {
 	}
 }
 
+func TestAnUnloadAfterAnIdleChildDiedHasNothingToDo(t *testing.T) {
+	t.Setenv(serveChildEnv, "1")
+	c := &Child{}
+	defer c.Close()
+	if _, err := c.Run(context.Background(), RunRequest{Size: 1}); err != nil {
+		t.Fatal(err)
+	}
+	dead := c.conn
+	if err := c.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-dead.done
+	if err := c.Unload(context.Background(), "m"); err != nil {
+		t.Errorf("the unload: %v", err)
+	}
+	if c.conn != nil || c.cmd != nil {
+		t.Error("the dead child was kept")
+	}
+}
+
 func TestAChildThatExitsDuringAnUnloadIsNamedAndDropped(t *testing.T) {
 	t.Setenv(crashChildEnv, "1")
 	c := &Child{}

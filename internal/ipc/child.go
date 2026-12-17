@@ -402,8 +402,11 @@ func (c *Child) ReleaseIdle(after time.Duration) bool {
 func (c *Child) Unload(ctx context.Context, model string) error {
 	c.mu.RLock()
 	conn := c.conn
-	if conn == nil {
+	if conn == nil || conn.gone() {
 		c.mu.RUnlock()
+		if conn != nil {
+			_ = c.drop(conn, nil)
+		}
 		return nil
 	}
 	resp, err := conn.Call(ctx, Request{Method: MethodUnload, Model: model})
