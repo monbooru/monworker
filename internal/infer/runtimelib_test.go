@@ -1,9 +1,12 @@
 package infer
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -22,5 +25,35 @@ func TestOnlyAMissingORTLibPathMeansNoModelWillRun(t *testing.T) {
 	t.Setenv("ORT_LIB_PATH", "libonnxruntime-nowhere.so")
 	if got := MissingRuntimeLibrary(); !strings.HasSuffix(got, "is tried at the first call") {
 		t.Errorf("a bare name: %q", got)
+	}
+}
+
+func TestAWindowsRuntimeOnDiskThatDoesNotLoadNamesTheVisualCPackage(t *testing.T) {
+	lib := filepath.Join(t.TempDir(), "onnxruntime.dll")
+	if err := os.WriteFile(lib, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loadErr := func(path string, code syscall.Errno) error {
+		return fmt.Errorf("Error loading ONNX shared library \"%s\": %w", path, code)
+	}
+	for _, code := range []syscall.Errno{126, 127} {
+		err := initError(lib, loadErr(lib, code), true)
+		if !strings.Contains(err.Error(), "Microsoft Visual C++ Redistributable (x64)") || !errors.Is(err, code) {
+			t.Errorf("code %d: %v", code, err)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "onnxruntime.dll")
+	for name, err := range map[string]error{
+		"not on Windows":  initError(lib, loadErr(lib, 126), false),
+		"not on disk":     initError(missing, loadErr(missing, 126), true),
+		"another code":    initError(lib, loadErr(lib, 193), true),
+		"not a load code": initError(lib, errors.New("Error setting ORT API base: 3"), true),
+	} {
+		if strings.Contains(err.Error(), "Visual C++") || !strings.HasPrefix(err.Error(), "ort init: ") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := initError(lib, errors.New("Error setting ORT API base: 2"), true); !strings.Contains(err.Error(), "is too old") {
+		t.Errorf("an old runtime: %v", err)
 	}
 }

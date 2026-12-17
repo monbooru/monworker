@@ -1,9 +1,13 @@
 package infer
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
 
 	"github.com/monbooru/monworker/internal/shared/desktop"
 )
@@ -73,4 +77,24 @@ func MissingRuntimeLibrary() string {
 		return name + " is neither " + beside + " nor in the working directory; the DLL search order is tried at the first call"
 	}
 	return name + " is neither " + beside + " nor in /usr/lib or /usr/local/lib; the system's library path is tried at the first call"
+}
+
+const (
+	errModNotFound  syscall.Errno = 126
+	errProcNotFound syscall.Errno = 127
+)
+
+// initError names the Visual C++ package when Windows finds the runtime on
+// disk but not a DLL, or a function, it imports.
+func initError(lib string, err error, windows bool) error {
+	if strings.HasSuffix(err.Error(), "ORT API base: 2") {
+		return fmt.Errorf("%s is too old: monworker needs ONNX Runtime %s or newer", lib, minRuntime)
+	}
+	var code syscall.Errno
+	if windows && errors.As(err, &code) && (code == errModNotFound || code == errProcNotFound) {
+		if _, statErr := os.Stat(lib); statErr == nil {
+			return fmt.Errorf("load %s, which needs the latest Microsoft Visual C++ Redistributable (x64): %w", lib, err)
+		}
+	}
+	return fmt.Errorf("ort init: %w", err)
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -274,10 +275,7 @@ func (e *Engine) init() error {
 	lib := sharedLibPath()
 	ort.SetSharedLibraryPath(lib)
 	if err := ort.InitializeEnvironment(); err != nil {
-		if strings.HasSuffix(err.Error(), "ORT API base: 2") {
-			return fmt.Errorf("%s is too old: monworker needs ONNX Runtime %s or newer", lib, minRuntime)
-		}
-		return fmt.Errorf("ort init: %w", err)
+		return initError(lib, err, runtime.GOOS == "windows")
 	}
 	// Microsoft's Windows builds report to Microsoft unless told not to.
 	if err := ort.DisableTelemetry(); err != nil {
