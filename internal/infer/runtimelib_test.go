@@ -57,3 +57,23 @@ func TestAWindowsRuntimeOnDiskThatDoesNotLoadNamesTheVisualCPackage(t *testing.T
 		t.Errorf("an old runtime: %v", err)
 	}
 }
+
+func TestOnlyAMissingDLLOrFunctionBlamesVisualCForTheWebGPUPlugin(t *testing.T) {
+	ortErr := func(code int, msg string) error {
+		return fmt.Errorf("Error loading \"C:\\mw\\onnxruntime_providers_webgpu.dll\" which is missing. (Error %d: \"%s\")", code, msg)
+	}
+	for _, err := range []error{ortErr(126, "The specified module could not be found."), ortErr(127, "The specified procedure could not be found.")} {
+		if got := registerError("plugin.dll", err, true); !strings.Contains(got.Error(), "Microsoft Visual C++ Redistributable (x64)") || !errors.Is(got, err) {
+			t.Errorf("%v: %v", err, got)
+		}
+	}
+	for name, got := range map[string]error{
+		"not a DLL":      registerError("plugin.dll", ortErr(193, "%1 is not a valid Win32 application."), true),
+		"not on Windows": registerError("plugin.so", ortErr(126, "The specified module could not be found."), false),
+		"no load code":   registerError("plugin.dll", errors.New("ORT runtime version \"1.20.0\" is below the minimum required version \"1.24.4\""), true),
+	} {
+		if strings.Contains(got.Error(), "Visual C++") || !strings.HasPrefix(got.Error(), "load plugin.") {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

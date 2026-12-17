@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -97,4 +98,13 @@ func initError(lib string, err error, windows bool) error {
 		}
 	}
 	return fmt.Errorf("ort init: %w", err)
+}
+
+func registerError(lib string, err error, windows bool) error {
+	if windows && slices.ContainsFunc([]syscall.Errno{errModNotFound, errProcNotFound}, func(code syscall.Errno) bool {
+		return strings.Contains(err.Error(), fmt.Sprintf("(Error %d:", code))
+	}) {
+		return fmt.Errorf("load %s, which needs the latest Microsoft Visual C++ Redistributable (x64): %w", lib, err)
+	}
+	return fmt.Errorf("load %s: %w", lib, err)
 }

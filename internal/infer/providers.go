@@ -87,12 +87,8 @@ func registerWebGPU() error {
 	if _, set := os.LookupEnv("VK_LOADER_DRIVERS_DISABLE"); !set {
 		_ = os.Setenv("VK_LOADER_DRIVERS_DISABLE", "*lvp*")
 	}
-	err := ort.RegisterExecutionProviderLibrary("webgpu", path)
-	if err != nil && runtime.GOOS == "windows" {
-		return fmt.Errorf("load %s, which needs the latest Microsoft Visual C++ Redistributable (x64): %w", path, err)
-	}
-	if err != nil {
-		return fmt.Errorf("load %s: %w", path, err)
+	if err := ort.RegisterExecutionProviderLibrary("webgpu", path); err != nil {
+		return registerError(path, err, runtime.GOOS == "windows")
 	}
 	return nil
 }
