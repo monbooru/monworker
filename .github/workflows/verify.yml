@@ -49,8 +49,6 @@ jobs:
       - name: Build
         run: go build ./...
 
-      # What does not import the ONNX Runtime binding builds without a C
-      # compiler.
       - name: Build for Windows
         env:
           GOOS: windows
