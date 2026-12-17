@@ -491,7 +491,6 @@ func TestTheSeamsOfARealUpscaleDoNotShow(t *testing.T) {
 		worst, sum = max(worst, d), sum+d
 	}
 	mean := float64(sum) / float64(len(out[0].Pix))
-	t.Logf("largest difference %d of 255, mean %.3f", worst, mean)
 	if worst > 48 || mean > 0.1 {
 		t.Errorf("the tiles differ from the whole frame by %d at most, %.3f on average", worst, mean)
 	}
