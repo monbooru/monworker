@@ -1,6 +1,6 @@
 # monworker
 
-The Machine Learning (ONNX) worker of [monbooru](https://github.com/monbooru/monbooru): it runs the auto-tagging models, and the upscaler a plugin asks for, on CPU or GPU.
+The Machine Learning (ONNX) worker of [monbooru](https://github.com/monbooru/monbooru): it runs the auto-tagging models, and can run an upscaler for a plugin, on CPU or GPU.
 
 It is optional. The bundled monbooru downloads and docker images already carry it (except the -lite variants). You can run it on its own to tag on another machine.
 
