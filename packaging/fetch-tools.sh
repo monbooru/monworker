@@ -1,6 +1,6 @@
 #!/bin/sh
-# Downloads ONNX Runtime from NuGet for one target into tools/; GOOS, GOARCH
-# and the pins.env values come from the environment.
+# Downloads ONNX Runtime and its WebGPU plugin from NuGet for one target into
+# tools/; GOOS, GOARCH and the pins.env values come from the environment.
 set -eu
 
 case "${GOOS}/${GOARCH}" in
@@ -15,10 +15,15 @@ verify() {
 }
 
 nuget=https://api.nuget.org/v3-flatcontainer
-rm -rf tools /tmp/ort && mkdir -p tools/licenses/onnxruntime
+rm -rf tools /tmp/ort /tmp/webgpu && mkdir -p tools/licenses/onnxruntime tools/licenses/onnxruntime-webgpu
 curl -fsSL -o /tmp/ort.zip "$nuget/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg"
 verify /tmp/ort.zip "$ORT_SHA256"
 unzip -q /tmp/ort.zip -d /tmp/ort
+webgpu=microsoft.ml.onnxruntime.ep.webgpu
+curl -fsSL -o /tmp/webgpu.zip "$nuget/$webgpu/$ORT_WEBGPU_VERSION/$webgpu.$ORT_WEBGPU_VERSION.nupkg"
+verify /tmp/webgpu.zip "$ORT_WEBGPU_SHA256"
+unzip -q /tmp/webgpu.zip -d /tmp/webgpu
+plugin_dir=/tmp/webgpu/runtimes/$rid/native
 ort_dir=/tmp/ort
 if [ "$GOOS" = windows ]; then
   cp "$ort_dir/runtimes/$rid/native/onnxruntime.dll" tools/
@@ -31,8 +36,10 @@ if [ "$GOOS" = windows ]; then
     die "onnxruntime.dll: telemetry GUIDs not found once each\n" unless $p == 1 && $g == 1;
   ' tools/onnxruntime.dll
   verify tools/onnxruntime.dll "$ORT_DLL_SHA256"
+  cp "$plugin_dir/onnxruntime_providers_webgpu.dll" "$plugin_dir/dxcompiler.dll" tools/
 else
-  cp "$ort_dir/runtimes/$rid/native/libonnxruntime.so" tools/
+  cp "$ort_dir/runtimes/$rid/native/libonnxruntime.so" "$plugin_dir/libonnxruntime_providers_webgpu.so" tools/
 fi
 cp "$ort_dir/LICENSE" "$ort_dir/ThirdPartyNotices.txt" tools/licenses/onnxruntime/
+cp /tmp/webgpu/LICENSE /tmp/webgpu/ThirdPartyNotices.txt tools/licenses/onnxruntime-webgpu/
 ls -la tools
