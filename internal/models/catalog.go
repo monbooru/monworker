@@ -75,6 +75,7 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 	}
 	e := doc.Entry(name)
 	e.Registry = registry.Sums(name)
+	e.Legacy = fromLegacy(name)
 	return e, true
 }
 

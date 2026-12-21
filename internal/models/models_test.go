@@ -80,7 +80,7 @@ func TestALegacyFolderOfTheOlderCommandRunsWithItsStockFiles(t *testing.T) {
 	dir := t.TempDir()
 	f := installModel(t, dir, "wd-swinv2", "tag_id,name,category\n1,1girl,0\n2,hatsune_miku,4\n", "")
 	e, ok := Listed(dir, "wd-swinv2")
-	if !ok || e.DefaultThreshold != 0.35 || e.Registry["model.json"] == "" {
+	if !ok || e.DefaultThreshold != 0.35 || e.Registry["model.json"] == "" || !e.Legacy {
 		t.Fatalf("listed = %+v, %v", e, ok)
 	}
 	if f.Err != nil || f.ModelFile != "model.onnx" || f.LabelFile != "tags.csv" {

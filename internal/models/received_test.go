@@ -112,6 +112,9 @@ func TestAReceivedTaggerIsInTheCatalogAsABuiltinIs(t *testing.T) {
 	if !ok || !reflect.DeepEqual(got.Files, builtin.Files) || got.Description != builtin.Description {
 		t.Fatalf("listed = %+v, %v", got, ok)
 	}
+	if !builtin.Legacy || got.Legacy {
+		t.Errorf("legacy: %s %v, %s %v", builtin.Name, builtin.Legacy, got.Name, got.Legacy)
+	}
 	i := slices.IndexFunc(Catalog(dir), func(e worker.CatalogEntry) bool { return e.Name == "eva-copy" })
 	if i < 0 || Catalog(dir)[i].Command == "" {
 		t.Errorf("the catalog does not offer eva-copy with the command for what it misses: %v", Catalog(dir))
