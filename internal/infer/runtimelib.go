@@ -75,6 +75,10 @@ func ProvidersOff() map[string]string {
 		off["webgpu"] = "needs " + filepath.Base(path) + " beside " + filepath.Base(lib)
 	}
 	for _, p := range []string{"cuda", "tensorrt"} {
+		if runtime.GOOS == "darwin" {
+			off[p] = map[string]string{"cuda": "CUDA", "tensorrt": "TensorRT"}[p] + " runs on Linux and Windows only"
+			continue
+		}
 		name := "libonnxruntime_providers_" + p + ".so"
 		if runtime.GOOS == "windows" {
 			name = "onnxruntime_providers_" + p + ".dll"
