@@ -240,3 +240,9 @@ func TestAnApprovedPairingThatCannotBeKeptIsFinal(t *testing.T) {
 		t.Errorf("offer: %v", err)
 	}
 }
+
+func TestCallsToMonbooruTakeNoProxyFromTheEnvironment(t *testing.T) {
+	if tr, ok := client.Transport.(*http.Transport); !ok || tr.Proxy != nil {
+		t.Error("the offer takes a proxy")
+	}
+}

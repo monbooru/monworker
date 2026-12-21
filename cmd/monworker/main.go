@@ -155,7 +155,7 @@ func healthcheck(getenv func(string) string) int {
 	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
 		host = "127.0.0.1"
 	}
-	c := &http.Client{Timeout: 3 * time.Second}
+	c := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}}
 	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + "/health")
 	if err != nil {
 		return 1
