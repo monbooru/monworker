@@ -5,8 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/monbooru/monworker/internal/registry"
+	"github.com/monbooru/monworker/internal/registry/legacy"
 )
+
+var legacyDir = filepath.Join("..", "registry", "legacy", "taggers")
 
 func mustWriteFile(t *testing.T, path string, data []byte, perm os.FileMode) {
 	t.Helper()
@@ -33,7 +35,7 @@ func mustResolveProfile(t *testing.T, modelPath, taggerName, tagsFile string) Pr
 
 func installRegistryTagger(t *testing.T, modelPath, name string) {
 	t.Helper()
-	src := filepath.Join("..", "registry", registry.TaggersDir, name)
+	src := filepath.Join(legacyDir, name)
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		t.Fatalf("read registry folder %s: %v", name, err)
@@ -46,5 +48,12 @@ func installRegistryTagger(t *testing.T, modelPath, name string) {
 			t.Fatalf("read %s: %v", e.Name(), err)
 		}
 		mustWriteFile(t, filepath.Join(dst, e.Name()), data, 0o644)
+	}
+}
+
+func makeFolders(t *testing.T, dir string) {
+	t.Helper()
+	for _, name := range legacy.Taggers {
+		mustMkdirAll(t, filepath.Join(dir, name), 0o755)
 	}
 }

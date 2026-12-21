@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
@@ -46,17 +46,21 @@ func TestReadLabelsLeavesAHoleNamelessAndCountsIt(t *testing.T) {
 	}
 }
 
-func TestCatalogOffersTheEmbeddedTaggersWithWhatEachMisses(t *testing.T) {
+func TestCatalogListsALegacyTaggerWithItsFolderAndWhatItMisses(t *testing.T) {
 	dir := t.TempDir()
+	if entries := Catalog(dir); len(entries) != 0 {
+		t.Fatalf("a catalog with no folder = %v", entries)
+	}
 	mustMkdirAll(t, filepath.Join(dir, "wd-swinv2"), 0o755)
 	mustWriteFile(t, filepath.Join(dir, "wd-swinv2", "model.onnx"), []byte("x"), 0o644)
+	mustMkdirAll(t, filepath.Join(dir, "joytag"), 0o755)
 	entries := Catalog(dir)
 	byName := map[string]worker.CatalogEntry{}
 	for _, e := range entries {
 		byName[e.Name] = e
 	}
 	wd, ok := byName["wd-swinv2"]
-	if !ok || len(byName) != len(registry.Taggers) {
+	if !ok || len(byName) != 2 {
 		t.Fatalf("catalog = %v", entries)
 	}
 	if strings.Contains(wd.Command, "model.onnx'") || !strings.Contains(wd.Command, "'wd-swinv2/tags.csv'") {
@@ -65,10 +69,37 @@ func TestCatalogOffersTheEmbeddedTaggersWithWhatEachMisses(t *testing.T) {
 	if !strings.HasPrefix(byName["joytag"].Command, "mkdir -p 'joytag' && ") {
 		t.Errorf("joytag command = %q", byName["joytag"].Command)
 	}
+	for _, name := range []string{"animetimm-eva02", "camie-v2"} {
+		if _, ok := Listed(dir, name); ok {
+			t.Errorf("%s is listed without its folder", name)
+		}
+	}
+}
+
+func TestALegacyFolderOfTheOlderCommandRunsWithItsStockFiles(t *testing.T) {
+	dir := t.TempDir()
+	f := installModel(t, dir, "wd-swinv2", "tag_id,name,category\n1,1girl,0\n2,hatsune_miku,4\n", "")
+	e, ok := Listed(dir, "wd-swinv2")
+	if !ok || e.DefaultThreshold != 0.35 || e.Registry["model.json"] == "" {
+		t.Fatalf("listed = %+v, %v", e, ok)
+	}
+	if f.Err != nil || f.ModelFile != "model.onnx" || f.LabelFile != "tags.csv" {
+		t.Fatalf("folder = %+v", f)
+	}
+	stock, _ := parseStockProfile("", "wd-swinv2")
+	stock.Name = "wd-swinv2"
+	if !reflect.DeepEqual(f.Profile, stock) {
+		t.Errorf("profile = %+v, want the stock %+v", f.Profile, stock)
+	}
+	if len(StockMappings(dir, "wd-swinv2")) == 0 {
+		t.Error("no stock mappings")
+	}
 }
 
 func TestTheCatalogGivesEachFileItsSizeAndHash(t *testing.T) {
-	for _, e := range Catalog(t.TempDir()) {
+	dir := t.TempDir()
+	makeFolders(t, dir)
+	for _, e := range Catalog(dir) {
 		for _, f := range e.Files {
 			if !e.Gated && (f.Size <= 0 || len(f.SHA256) != 64) {
 				t.Errorf("%s/%s: size %d, sha256 %q", e.Name, f.Filename, f.Size, f.SHA256)

@@ -1,4 +1,4 @@
-.PHONY: build lint test test-race test-models plugins-check
+.PHONY: build lint test test-race test-models
 
 LDFLAGS := -ldflags="-X main.version=$(shell cat VERSION.md)"
 
@@ -18,11 +18,3 @@ MODELS_ENV = $(if $(MODELS),MONWORKER_TEST_MODELS=$(abspath $(MODELS))) $(if $(M
 
 test-models:
 	$(MODELS_ENV) go test -timeout 30m ./...
-
-REGISTRY_REPO ?= ../registry
-REGISTRY_REF ?= refs/heads/main
-REGISTRY := internal/registry/plugins
-REGISTRY_PATHS := taggers
-
-plugins-check:
-	@tmp=$$(mktemp -d); git -C $(REGISTRY_REPO) archive -o $$tmp/r.tar $(REGISTRY_REF) $(REGISTRY_PATHS) && mkdir $$tmp/r && tar -x -C $$tmp/r -f $$tmp/r.tar && diff -r $$tmp/r $(REGISTRY); s=$$?; rm -rf $$tmp; exit $$s

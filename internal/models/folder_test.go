@@ -12,7 +12,7 @@ import (
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
-func TestAnEmbeddedTaggersFolderDoesNotReplaceItsStockFiles(t *testing.T) {
+func TestALegacyTaggersFolderDoesNotReplaceItsStockFiles(t *testing.T) {
 	dir := t.TempDir()
 	d := filepath.Join(dir, "wd-swinv2")
 	mustMkdirAll(t, d, 0o755)

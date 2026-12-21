@@ -48,7 +48,7 @@ func TestResolveProfile_HeuristicIsTheShippedProfile(t *testing.T) {
 	}
 }
 
-func TestResolveProfile_Embedded(t *testing.T) {
+func TestResolveProfile_Legacy(t *testing.T) {
 	tmp := t.TempDir()
 
 	got := mustResolveProfile(t, tmp, "animetimm-eva02", "tags.csv")
@@ -65,11 +65,11 @@ func TestResolveProfile_Embedded(t *testing.T) {
 		OutputIndex:    2,
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("embedded animetimm-eva02 profile drift:\n got %+v\nwant %+v", got, want)
+		t.Errorf("legacy animetimm-eva02 profile drift:\n got %+v\nwant %+v", got, want)
 	}
 }
 
-func TestResolveProfile_PixaiEmbedded(t *testing.T) {
+func TestResolveProfile_PixaiLegacy(t *testing.T) {
 	p := mustResolveProfile(t, t.TempDir(), "pixai-v1", "tags.json")
 	half := [3]float32{0.5, 0.5, 0.5}
 	if p.Normalize != "mean_std" || *p.NormMean != half || *p.NormStd != half || p.NormScale != 255 {
@@ -87,7 +87,7 @@ func TestResolveProfile_PixaiEmbedded(t *testing.T) {
 	}
 }
 
-func TestResolveProfile_SidecarOverridesEmbedded(t *testing.T) {
+func TestResolveProfile_SidecarOverridesLegacy(t *testing.T) {
 	tmp := t.TempDir()
 	dir := filepath.Join(tmp, "wd-swinv2")
 	mustMkdirAll(t, dir, 0o755)
@@ -162,7 +162,7 @@ func TestResolveProfile_BadSchemaVersionFallsThrough(t *testing.T) {
 	p := mustResolveProfile(t, tmp, "wd-swinv2", "tags.csv")
 
 	if p.Activation != "sigmoid_in_model" {
-		t.Errorf("schema-mismatch sidecar should not override embedded: got Activation=%q", p.Activation)
+		t.Errorf("schema-mismatch sidecar should not override legacy: got Activation=%q", p.Activation)
 	}
 }
 

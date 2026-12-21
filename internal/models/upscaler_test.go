@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/monbooru/monworker/internal/onnxtest"
-	"github.com/monbooru/monworker/internal/registry"
+	"github.com/monbooru/monworker/internal/registry/legacy"
 	"github.com/monbooru/monworker/internal/shared/manifest"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
@@ -122,7 +122,7 @@ func TestAReceivedUpscalerIsInTheCatalogUntilItIsWithdrawn(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Second)
 	plugin := `{"models": [{"name": "sent-x2", "kind": "upscaler", "scale": 2, "description": "sent", "files": [{"url": "https://example.org/m.onnx", "filename": "model.onnx", "size": 5, "sha256": "ab"}]}]}`
 	receivePaths(t, priv, at, map[string][]byte{"plugins/viewer.json": []byte(plugin)})
-	e, ok := Listed("sent-x2")
+	e, ok := Listed(dir, "sent-x2")
 	if !ok || e.Kind != worker.KindUpscaler || e.Scale != 2 || e.Description != "sent" || len(e.Files) != 1 || e.Registry["viewer.json"] == "" {
 		t.Fatalf("listed = %+v, %v", e, ok)
 	}
@@ -136,7 +136,7 @@ func TestAReceivedUpscalerIsInTheCatalogUntilItIsWithdrawn(t *testing.T) {
 	}
 	runs()
 	receivePaths(t, priv, at.Add(time.Minute), nil, manifest.Withdrawn{Kind: "plugins", Name: "viewer"})
-	if _, ok := Listed("sent-x2"); ok {
+	if _, ok := Listed(dir, "sent-x2"); ok {
 		t.Error("a withdrawn upscaler is still listed")
 	}
 	if slices.ContainsFunc(Catalog(dir), func(e worker.CatalogEntry) bool { return e.Name == "sent-x2" }) {
@@ -149,12 +149,13 @@ func TestTheCatalogsOrderIsTheTaggersTheReceivedThenTheFolders(t *testing.T) {
 	priv := useReceived(t)
 	dir := t.TempDir()
 	installUpscaler(t, dir, "a-folder", x4, onnxtest.Upscaler(4, 0), nil)
+	makeFolders(t, dir)
 	receivePaths(t, priv, time.Now().UTC().Truncate(time.Second), map[string][]byte{"plugins/viewer.json": []byte(`{"models": [{"name": "sent-x4", "kind": "upscaler", "scale": 4}]}`)})
 	var names []string
 	for _, e := range Catalog(dir) {
 		names = append(names, e.Name)
 	}
-	if want := slices.Concat(registry.Taggers, []string{"sent-x4", "a-folder"}); !slices.Equal(names, want) {
+	if want := slices.Concat(legacy.Taggers, []string{"sent-x4", "a-folder"}); !slices.Equal(names, want) {
 		t.Errorf("catalog = %v, want %v", names, want)
 	}
 }

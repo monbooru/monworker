@@ -85,8 +85,8 @@ func TestAReceivedTaggerIsKeptAcrossARestart(t *testing.T) {
 		if data, ok := got.File("new", "profile_default.json"); !ok || string(data) != `{}` {
 			t.Errorf("profile_default.json = %q, %v", data, ok)
 		}
-		if !slices.Equal(got.Taggers(), []string{"new"}) {
-			t.Errorf("taggers = %v, want new alone: the release lists a built-in", got.Taggers())
+		if !slices.Equal(got.Taggers(), []string{"new", "wd-swinv2"}) {
+			t.Errorf("taggers = %v, want new and wd-swinv2", got.Taggers())
 		}
 	}
 	if err := again.Accept(s.bundle(t, day.Add(-time.Hour), files)); !errors.Is(err, manifest.ErrOlder) {
@@ -117,7 +117,7 @@ func TestABundleThatDoesNotCheckIsRefused(t *testing.T) {
 		{"a plugin out of its folder", s.bundle(t, day, map[string]string{"plugins/a/up.json": declares(4, "up")}), registry.ErrNotModel},
 		{"a plugin's model named as a path", s.bundle(t, day, map[string]string{"plugins/up.json": declares(4, "../up")}), registry.ErrNotModel},
 		{"a plugin's model of another kind", s.bundle(t, day, map[string]string{"plugins/up.json": strings.Replace(declares(4, "up"), "upscaler", "tagger", 1)}), registry.ErrNotModel},
-		{"an upscaler named as a built-in tagger", s.bundle(t, day, map[string]string{"plugins/up.json": declares(4, "joytag")}), registry.ErrNotModel},
+		{"an upscaler named as a legacy tagger", s.bundle(t, day, map[string]string{"plugins/up.json": declares(4, "joytag")}), registry.ErrNotModel},
 		{"a tagger and an upscaler of one name", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`, "plugins/up.json": declares(4, "new")}), registry.ErrNotModel},
 		{"a withdrawn plugin", s.sign(t, day, map[string]string{"plugins/up.json": declares(4, "up")}, nil, manifest.Withdrawn{Kind: "plugins", Name: "up"}), manifest.ErrWithdrawn},
 		{"a file in a folder", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`, "taggers/new/a/b.json": `{}`}), registry.ErrNotModel},
@@ -204,7 +204,7 @@ func TestANewerManifestKeepsAReceivedTaggersFilesUntilANewerBundle(t *testing.T)
 	}
 }
 
-func TestABundleUpdatesAnEmbeddedTagger(t *testing.T) {
+func TestABundleUpdatesALegacyTagger(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
 	r := registry.NewReceived(file, s.pub)
@@ -215,8 +215,8 @@ func TestABundleUpdatesAnEmbeddedTagger(t *testing.T) {
 		if data, ok := got.File("wd-swinv2", "dispatch_default.json"); !ok || string(data) != `{"v":2}` {
 			t.Errorf("wd-swinv2's dispatch_default.json = %q, %v", data, ok)
 		}
-		if len(got.Taggers()) != 0 {
-			t.Errorf("taggers = %v: an embedded one is listed by the release", got.Taggers())
+		if !slices.Equal(got.Taggers(), []string{"wd-swinv2"}) {
+			t.Errorf("taggers = %v: a received legacy tagger is not listed", got.Taggers())
 		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/monbooru/monworker/internal/onnxtest"
 	"github.com/monbooru/monworker/internal/registry"
+	"github.com/monbooru/monworker/internal/registry/legacy"
 	"github.com/monbooru/monworker/internal/shared/manifest"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
@@ -254,13 +255,13 @@ func TestANewerBundleUpdatesAnInstalledTagger(t *testing.T) {
 	}
 }
 
-func TestABundleUpdatesAnEmbeddedTagger(t *testing.T) {
-	c, priv, _ := serveReceived(t)
-	embedded := registryOf(t, c, "wd-swinv2")
-	if len(embedded) == 0 {
+func TestABundleUpdatesALegacyTagger(t *testing.T) {
+	c, priv, dir := serveReceived(t)
+	mustWrite(t, filepath.Join(dir, "wd-swinv2", "model.onnx"), "x")
+	if len(registryOf(t, c, "wd-swinv2")) == 0 {
 		t.Fatal("wd-swinv2 reports no registry files")
 	}
-	data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, "wd-swinv2", "model.json"))
+	data, err := legacy.File("wd-swinv2", "model.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,6 +271,33 @@ func TestABundleUpdatesAnEmbeddedTagger(t *testing.T) {
 	}
 	if got := registryOf(t, c, "wd-swinv2"); !reflect.DeepEqual(got, sums(files)) {
 		t.Errorf("wd-swinv2's registry = %v, want the bundle's %v", got, sums(files))
+	}
+}
+
+func TestALegacyTaggerTakesFilesOnlyWithItsFolderOrABundle(t *testing.T) {
+	c, priv, dir := serveReceived(t)
+	ctx := context.Background()
+	if status, code := statusOf(put(c, "joytag", "model.onnx", 1, "x")); status != http.StatusNotFound || code != worker.CodeUnknownModel {
+		t.Errorf("joytag without its folder: %d %s", status, code)
+	}
+	mustWrite(t, filepath.Join(dir, "wd-swinv2", "model.onnx"), "x")
+	mustWrite(t, filepath.Join(dir, "wd-swinv2", "tags.csv"), sentLabels)
+	cat, err := c.Catalog(ctx)
+	if err != nil || len(cat) != 1 || cat[0].Name != "wd-swinv2" {
+		t.Fatalf("catalog = %+v, %v", cat, err)
+	}
+	if status, code := statusOf(put(c, "wd-swinv2", "model.onnx", 1, "x")); status != http.StatusBadRequest || code != worker.CodeBadRequest {
+		t.Errorf("wd-swinv2's weights of another size: %d %s", status, code)
+	}
+	data, err := legacy.File("joytag", "model.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutRegistry(ctx, signBundle(t, priv, time.Now().UTC().Truncate(time.Second), map[string]string{"taggers/joytag/model.json": string(data)})); err != nil {
+		t.Fatal(err)
+	}
+	if status, code := statusOf(put(c, "joytag", "model.onnx", 1, "x")); status != http.StatusBadRequest || code != worker.CodeBadRequest {
+		t.Errorf("joytag once its bundle is taken: %d %s", status, code)
 	}
 }
 

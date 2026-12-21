@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/monbooru/monworker/internal/registry"
+	"github.com/monbooru/monworker/internal/registry/legacy"
 	"github.com/monbooru/monworker/internal/shared/manifest"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
@@ -22,7 +23,7 @@ import (
 func receive(t *testing.T, priv ed25519.PrivateKey, at time.Time, name, from string, withdrawn ...string) {
 	t.Helper()
 	files := map[string][]byte{}
-	src := filepath.Join("..", "registry", registry.TaggersDir, from)
+	src := filepath.Join(legacyDir, from)
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		t.Fatal(err)
@@ -65,9 +66,9 @@ func receivePaths(t *testing.T, priv ed25519.PrivateKey, at time.Time, files map
 	}
 }
 
-func embeddedSums(t *testing.T, name string) map[string]string {
+func legacySums(t *testing.T, name string) map[string]string {
 	t.Helper()
-	src := filepath.Join("..", "registry", registry.TaggersDir, name)
+	src := filepath.Join(legacyDir, name)
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		t.Fatal(err)
@@ -99,14 +100,15 @@ func useReceived(t *testing.T) ed25519.PrivateKey {
 func TestAReceivedTaggerIsInTheCatalogAsABuiltinIs(t *testing.T) {
 	priv := useReceived(t)
 	dir := t.TempDir()
-	if _, ok := Listed("eva-copy"); ok {
+	if _, ok := Listed(dir, "eva-copy"); ok {
 		t.Fatal("a tagger not received is listed")
 	}
 	at := time.Now().UTC().Truncate(time.Second)
 	receive(t, priv, at, "eva-copy", "animetimm-eva02")
 
-	builtin, _ := Listed("animetimm-eva02")
-	got, ok := Listed("eva-copy")
+	mustMkdirAll(t, filepath.Join(dir, "animetimm-eva02"), 0o755)
+	builtin, _ := Listed(dir, "animetimm-eva02")
+	got, ok := Listed(dir, "eva-copy")
 	if !ok || !reflect.DeepEqual(got.Files, builtin.Files) || got.Description != builtin.Description {
 		t.Fatalf("listed = %+v, %v", got, ok)
 	}
@@ -121,11 +123,11 @@ func TestAReceivedTaggerIsInTheCatalogAsABuiltinIs(t *testing.T) {
 		t.Errorf("profile from the received files:\n got %+v\nwant %+v", p, want)
 	}
 	if !reflect.DeepEqual(StockMappings(dir, "eva-copy"), StockMappings(dir, "animetimm-eva02")) {
-		t.Error("the received stock mappings differ from the embedded ones")
+		t.Error("the received stock mappings differ from the legacy ones")
 	}
 
 	receive(t, priv, at.Add(time.Hour), "other", "joytag", "eva-copy")
-	if _, ok := Listed("eva-copy"); ok {
+	if _, ok := Listed(dir, "eva-copy"); ok {
 		t.Error("a withdrawn tagger is still listed")
 	}
 	if p := mustResolveProfile(t, dir, "eva-copy", "tags.csv"); p.InputSize != want.InputSize || p.OutputIndex != want.OutputIndex {
@@ -147,10 +149,11 @@ func TestTheCatalogReportsTheRegistryFilesEachTaggerRunsWith(t *testing.T) {
 	priv := useReceived(t)
 	dir := t.TempDir()
 	receive(t, priv, time.Now().UTC().Truncate(time.Second), "eva-copy", "animetimm-eva02")
+	makeFolders(t, dir)
 	mustMkdirAll(t, filepath.Join(dir, "own"), 0o755)
 	mustWriteFile(t, filepath.Join(dir, "own", "model.json"), []byte(`{"version":1,"description":"own","files":[]}`), 0o644)
 	for name, from := range map[string]string{"wd-swinv2": "wd-swinv2", "wd-eva02-large-v3": "wd-eva02-large-v3", "eva-copy": "animetimm-eva02"} {
-		if got, want := listedIn(t, dir, name).Registry, embeddedSums(t, from); !reflect.DeepEqual(got, want) {
+		if got, want := listedIn(t, dir, name).Registry, legacySums(t, from); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s's registry = %v, want %v", name, got, want)
 		}
 	}
@@ -159,9 +162,10 @@ func TestTheCatalogReportsTheRegistryFilesEachTaggerRunsWith(t *testing.T) {
 	}
 }
 
-func TestAnEmbeddedTaggerRunsWithTheFilesABundleBrings(t *testing.T) {
+func TestALegacyTaggerRunsWithTheFilesABundleBrings(t *testing.T) {
 	priv := useReceived(t)
 	dir := t.TempDir()
+	makeFolders(t, dir)
 	before := mustResolveProfile(t, dir, "joytag", "tags.csv")
 	receive(t, priv, time.Now().UTC().Truncate(time.Second), "joytag", "wd-swinv2")
 	want := mustResolveProfile(t, dir, "wd-swinv2", "tags.csv")
@@ -174,10 +178,10 @@ func TestAnEmbeddedTaggerRunsWithTheFilesABundleBrings(t *testing.T) {
 		t.Error("joytag's stock mappings are not the bundle's")
 	}
 	joytag, wd := listedIn(t, dir, "joytag"), listedIn(t, dir, "wd-swinv2")
-	if !reflect.DeepEqual(joytag.Files, wd.Files) || !reflect.DeepEqual(joytag.Registry, embeddedSums(t, "wd-swinv2")) {
+	if !reflect.DeepEqual(joytag.Files, wd.Files) || !reflect.DeepEqual(joytag.Registry, legacySums(t, "wd-swinv2")) {
 		t.Errorf("joytag's entry = %+v, want the bundle's files and hashes", joytag)
 	}
-	if n := slices.IndexFunc(Catalog(dir), func(e worker.CatalogEntry) bool { return e.Name == "joytag" }); n != slices.Index(registry.Taggers, "joytag") {
+	if n := slices.IndexFunc(Catalog(dir), func(e worker.CatalogEntry) bool { return e.Name == "joytag" }); n != slices.Index(legacy.Taggers, "joytag") {
 		t.Errorf("joytag moved in the catalog, at %d", n)
 	}
 }
@@ -194,8 +198,8 @@ func TestAnInstalledFolderReadsTheMappingsOfItsNewerBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := map[string][]byte{}
-	for file := range embeddedSums(t, "wd-swinv2") {
-		data, err := os.ReadFile(filepath.Join("..", "registry", registry.TaggersDir, "wd-swinv2", file))
+	for file := range legacySums(t, "wd-swinv2") {
+		data, err := os.ReadFile(filepath.Join(legacyDir, "wd-swinv2", file))
 		if err != nil {
 			t.Fatal(err)
 		}

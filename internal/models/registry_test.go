@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/monbooru/monworker/internal/registry"
 )
 
 func TestReadLabelsCamieJSON_Fixture(t *testing.T) {
@@ -44,7 +42,7 @@ func TestResolveProfile_CamieRegistryFolder(t *testing.T) {
 
 func registryTaggers(t *testing.T) []string {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join("..", "registry", registry.TaggersDir))
+	entries, err := os.ReadDir(legacyDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +96,9 @@ func TestEveryRegistryTaggerLoads(t *testing.T) {
 func TestTheCatalogCarriesItsDefaults(t *testing.T) {
 	byName := map[string]float64{}
 	chars := map[string]float64{}
-	for _, e := range Catalog(t.TempDir()) {
+	dir := t.TempDir()
+	makeFolders(t, dir)
+	for _, e := range Catalog(dir) {
 		byName[e.Name] = e.DefaultThreshold
 		chars[e.Name] = e.DefaultThresholds["character"]
 	}
