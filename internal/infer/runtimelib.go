@@ -122,7 +122,7 @@ const (
 // disk but not a DLL, or a function, it imports.
 func initError(lib string, err error, windows bool) error {
 	if strings.HasSuffix(err.Error(), "ORT API base: 2") {
-		return fmt.Errorf("%s is too old: monworker needs ONNX Runtime %s or newer", lib, minRuntime)
+		return fmt.Errorf("ONNX Runtime is too old (needs %s): %s", minRuntime, lib)
 	}
 	var code syscall.Errno
 	if windows && errors.As(err, &code) && (code == errModNotFound || code == errProcNotFound) {

@@ -54,7 +54,7 @@ func TestAWindowsRuntimeOnDiskThatDoesNotLoadNamesTheVisualCPackage(t *testing.T
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := initError(lib, errors.New("Error setting ORT API base: 2"), true); !strings.Contains(err.Error(), "is too old") {
+	if err := initError(lib, errors.New("Error setting ORT API base: 2"), true); !strings.HasPrefix(err.Error(), "ONNX Runtime is too old (needs 1.31): ") {
 		t.Errorf("an old runtime: %v", err)
 	}
 }
