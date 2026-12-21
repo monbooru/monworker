@@ -90,6 +90,7 @@ func run(cfg config.Config) error {
 	defer child.Close()
 	digests := models.NewDigests(filepath.Join(cfg.Cache, "digests.json"))
 	srv := server.New(cfg, version, child, store, digests)
+	srv.ProvidersOff = infer.ProvidersOff
 	// The weights are read now rather than on monbooru's first listing,
 	// which would find every model not ready yet.
 	for _, f := range models.Scan(cfg.Models) {

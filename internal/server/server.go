@@ -51,6 +51,8 @@ type Server struct {
 	catalog  func(name string) (worker.CatalogEntry, bool)
 	free     func(dir string) (int64, error)
 	mux      *http.ServeMux
+	// ProvidersOff reads which providers cannot load here.
+	ProvidersOff func() map[string]string
 }
 
 func New(cfg config.Config, version string, backend Backend, store *config.Store, digests *models.Digests) *Server {
@@ -128,6 +130,9 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		Formats:        []string{worker.FormatRGB8, worker.FormatPNG},
 		Loaded:         []string{},
 		Busy:           st.InUse || s.queue.busy(),
+	}
+	if s.ProvidersOff != nil {
+		info.ProvidersOff = s.ProvidersOff()
 	}
 	if asked(worker.KindUpscaler) {
 		info.Tasks = append(info.Tasks, worker.TaskUpscale)

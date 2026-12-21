@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -74,6 +75,35 @@ func TestOnlyAMissingDLLOrFunctionBlamesVisualCForTheWebGPUPlugin(t *testing.T) 
 	} {
 		if strings.Contains(got.Error(), "Visual C++") || !strings.HasPrefix(got.Error(), "load plugin.") {
 			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestAProviderIsOffWhenItsLibraryIsNotBesideTheRuntime(t *testing.T) {
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "libonnxruntime.so")
+	t.Setenv("ORT_LIB_PATH", lib)
+	if off := ProvidersOff(); off != nil {
+		t.Fatalf("no runtime found, yet %v", off)
+	}
+	for _, f := range []string{lib, filepath.Join(dir, "libonnxruntime_providers_cuda.so")} {
+		if err := os.WriteFile(f, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	off := ProvidersOff()
+	if _, ok := off["cpu"]; ok {
+		t.Error("cpu is off")
+	}
+	if runtime.GOOS == "linux" {
+		if _, ok := off["cuda"]; ok {
+			t.Errorf("cuda is off with its library there: %q", off["cuda"])
+		}
+		if !strings.Contains(off["tensorrt"], "libonnxruntime_providers_tensorrt.so") || !strings.Contains(off["webgpu"], "libonnxruntime_providers_webgpu.so") {
+			t.Errorf("off = %v", off)
+		}
+		if off["coreml"] == "" || off["coremlv2"] == "" {
+			t.Errorf("coreml on linux: %v", off)
 		}
 	}
 }

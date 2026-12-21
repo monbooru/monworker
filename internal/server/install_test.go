@@ -295,12 +295,19 @@ func TestInfoSaysTheFreeSpaceAndWhetherModelsCanBeWritten(t *testing.T) {
 	if got := filesIn(t, dir); !slices.Equal(got, []string{"wd"}) {
 		t.Errorf("the check left %v", got)
 	}
+	if info.ProvidersOff != nil {
+		t.Errorf("no reader of the providers, yet %v", info.ProvidersOff)
+	}
 	c, _, _ = newWorkerWith(t, &fakeBackend{}, func(s *Server) {
 		s.cfg.Models = filepath.Join(t.TempDir(), "missing")
 		s.free = freeSpace
+		s.ProvidersOff = func() map[string]string { return map[string]string{"cuda": "needs its library"} }
 	})
 	if info, err = c.Info(context.Background()); err != nil || info.FreeBytes != nil || info.ModelsWritable {
 		t.Errorf("a models folder that is not there: %+v, %v", info, err)
+	}
+	if info.ProvidersOff["cuda"] != "needs its library" {
+		t.Errorf("providers off = %v", info.ProvidersOff)
 	}
 }
 

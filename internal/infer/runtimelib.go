@@ -58,6 +58,39 @@ func webgpuLibPath() string {
 	return filepath.Join(filepath.Dir(sharedLibPath()), name)
 }
 
+// ProvidersOff are the providers that cannot load here and why, read from
+// the files on disk without loading anything. It names none when the runtime
+// is not found, since the system's loader may still have it.
+func ProvidersOff() map[string]string {
+	lib := sharedLibPath()
+	if _, err := os.Stat(lib); err != nil {
+		return nil
+	}
+	off := map[string]string{}
+	if runtime.GOOS != "darwin" {
+		off["coreml"] = "CoreML runs on macOS only"
+		off["coremlv2"] = off["coreml"]
+	}
+	if path := webgpuLibPath(); !exists(path) {
+		off["webgpu"] = "needs " + filepath.Base(path) + " beside " + filepath.Base(lib)
+	}
+	for _, p := range []string{"cuda", "tensorrt"} {
+		name := "libonnxruntime_providers_" + p + ".so"
+		if runtime.GOOS == "windows" {
+			name = "onnxruntime_providers_" + p + ".dll"
+		}
+		if !exists(filepath.Join(filepath.Dir(lib), name)) {
+			off[p] = "needs " + name + " beside " + filepath.Base(lib)
+		}
+	}
+	return off
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 // MissingRuntimeLibrary says what is wrong with the library sharedLibPath
 // found, "" when it is there. Only an ORT_LIB_PATH that is not there is
 // sure to fail: a bare name still goes to the system's loader.
