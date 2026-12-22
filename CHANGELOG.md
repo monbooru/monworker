@@ -1,6 +1,10 @@
 # Changelog
 
-## [v1.1.0] - 2026-xx-xx
+## [v1.1.1] - 2026-12-22
+### Fixed
+- On an Intel GPU under Linux, a model too slow for the driver fails with the reason instead of giving wrong tags. ([#1](https://github.com/monbooru/monworker/issues/1), thanks @Mar2ck for the report)
+
+## [v1.1.0] - 2026-12-17
 ### Added
 - A `webgpu` provider runs the models on an AMD, Intel or NVIDIA card, through Vulkan on Linux and Direct3D 12 on Windows, with a `-webgpu` image. ([#1](https://github.com/monbooru/monworker/issues/1), thanks @Mar2ck for the suggestion)
 - monbooru/monloader can install a tagger on the worker and remove it from the registry lists. (Requires monbooru>=2.0.0)

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/monbooru/monworker/internal/registry"
+	"github.com/monbooru/monworker/internal/registry/legacy"
 	"github.com/monbooru/monworker/internal/shared/logx"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
@@ -25,8 +26,8 @@ const (
 )
 
 // stockFile reads one of a model's stock files, whatever its folder
-// holds: the copy received with the registry's manifest, then the embedded
-// copy for a tagger the catalog ships, else the folder's.
+// holds: the copy received with the registry's manifest, then the legacy
+// copy, else the folder's.
 func stockFile(modelsDir, name, file string) ([]byte, string, error) {
 	if registry.Kept.Has(name) {
 		data, ok := registry.Kept.File(name, file)
@@ -35,13 +36,25 @@ func stockFile(modelsDir, name, file string) ([]byte, string, error) {
 		}
 		return data, "received " + name, nil
 	}
-	if registry.Embeds(name) {
-		data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, file))
-		return data, "embedded " + name, err
+	if fromLegacy(name) {
+		data, err := legacy.File(name, file)
+		return data, "legacy " + name, err
 	}
 	p := filepath.Join(modelsDir, name, file)
 	data, err := os.ReadFile(p)
 	return data, p, err
+}
+
+func fromLegacy(name string) bool { return !registry.Kept.Has(name) && legacy.Has(name) }
+
+// installedLegacy reports whether name is a legacy tagger with a folder in
+// modelsDir, however few of its files it holds.
+func installedLegacy(modelsDir, name string) bool {
+	if !legacy.Has(name) {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(modelsDir, name))
+	return err == nil && info.IsDir()
 }
 
 func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
@@ -60,6 +73,7 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 	}
 	e := doc.Entry(name)
 	e.Registry = registry.Sums(name)
+	e.Legacy = fromLegacy(name)
 	return e, true
 }
 
@@ -76,38 +90,47 @@ func modelDoc(modelsDir, name string) worker.ModelFile {
 	return doc
 }
 
-// Listed returns name's entry of the catalog the worker ships, or of one
-// received with the registry's manifest and not withdrawn since.
-func Listed(name string) (worker.CatalogEntry, bool) {
-	if !registry.Embeds(name) && !slices.Contains(registry.Kept.Taggers(), name) && !slices.Contains(registry.Kept.Upscalers(), name) {
+// Listed returns name's entry of the catalog: a legacy tagger with a
+// folder, or a model received with the registry's manifest and not
+// withdrawn since.
+func Listed(modelsDir, name string) (worker.CatalogEntry, bool) {
+	if !installedLegacy(modelsDir, name) && !slices.Contains(registry.Kept.Taggers(), name) && !slices.Contains(registry.Kept.Upscalers(), name) {
 		return worker.CatalogEntry{}, false
 	}
-	return loadModelDoc("", name)
+	return loadModelDoc(modelsDir, name)
 }
 
-// Catalog lists the models the worker can fetch: the embedded taggers, those
-// received with the registry's manifest, then any folder with a model.json.
-// Each entry's Command fetches what its folder still misses.
+// Catalog lists the legacy taggers with a folder, the models received with
+// the registry's manifest, then any other folder with a model.json. Each
+// entry's Command fetches what its folder misses.
 func Catalog(modelsDir string) []worker.CatalogEntry {
 	var out []worker.CatalogEntry
-	add := func(e worker.CatalogEntry) {
-		e.Command = missing(e, filepath.Join(modelsDir, e.Name)).hostCommand()
-		out = append(out, e)
-	}
-	for _, name := range slices.Concat(registry.Taggers, registry.Kept.Taggers(), registry.Kept.Upscalers()) {
-		if e, ok := loadModelDoc(modelsDir, name); ok {
-			add(e)
+	listed := map[string]bool{}
+	add := func(name string) {
+		if listed[name] {
+			return
 		}
+		listed[name] = true
+		if e, ok := loadModelDoc(modelsDir, name); ok {
+			e.Command = missing(e, filepath.Join(modelsDir, e.Name)).hostCommand()
+			out = append(out, e)
+		}
+	}
+	for _, name := range legacy.Taggers {
+		if installedLegacy(modelsDir, name) {
+			add(name)
+		}
+	}
+	for _, name := range slices.Concat(registry.Kept.Taggers(), registry.Kept.Upscalers()) {
+		add(name)
 	}
 	if dirs, err := os.ReadDir(modelsDir); err == nil {
 		for _, d := range dirs {
 			name := d.Name()
-			if registry.Embeds(name) || registry.Kept.Has(name) || ValidateName(name) != nil {
+			if legacy.Has(name) || registry.Kept.Has(name) || ValidateName(name) != nil {
 				continue
 			}
-			if e, ok := loadModelDoc(modelsDir, name); ok {
-				add(e)
-			}
+			add(name)
 		}
 	}
 	return out

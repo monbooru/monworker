@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monbooru/monworker/internal/registry/legacy"
 	"github.com/monbooru/monworker/internal/shared/fsx"
 	"github.com/monbooru/monworker/internal/shared/logx"
 	"github.com/monbooru/monworker/internal/shared/manifest"
@@ -203,8 +204,8 @@ func modelFiles(k keptFile, upscalers map[string]upscaler, name string) []string
 	data := k.Taggers[name].Files[path.Join(taggersDir, name, modelFile)]
 	if u, ok := upscalers[name]; ok {
 		data = u.doc
-	} else if data == nil && Embeds(name) {
-		data, _ = FS.ReadFile(path.Join(TaggersDir, name, modelFile))
+	} else if data == nil {
+		data, _ = legacy.File(name, modelFile)
 	}
 	var doc worker.ModelFile
 	_ = json.Unmarshal(data, &doc)
@@ -289,7 +290,7 @@ func UpscalersIn(files map[string][]byte) []string {
 }
 
 // Accept refuses a bundle older than the newest manifest taken. Each model it
-// carries, an embedded tagger included, runs with its files from then on; the
+// carries, a legacy tagger included, runs with its files from then on; the
 // others keep theirs, whatever the manifest lists.
 func (r *Received) Accept(b manifest.Bundle) error {
 	m, err := b.Verify(r.key)
@@ -336,7 +337,7 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	}
 	for plugin, models := range g.plugins {
 		for name := range models {
-			if _, ok := kept.Taggers[name]; ok || Embeds(name) {
+			if _, ok := kept.Taggers[name]; ok || legacy.Has(name) {
 				return fmt.Errorf("a tagger is named %s: %w", name, ErrNotModel)
 			}
 			if kept.Upscalers[name] == nil {
@@ -411,13 +412,13 @@ func (r *Received) Sums(name string) map[string]string {
 	return sums(b.Files)
 }
 
-// Taggers are the received taggers the release does not list and the
-// newest manifest does not withdraw, by name.
+// Taggers are the received taggers the newest manifest does not withdraw,
+// by name.
 func (r *Received) Taggers() []string {
 	defer r.read()()
 	var out []string
 	for name := range r.kept.Taggers {
-		if !Embeds(name) && !r.m.IsWithdrawn(taggersDir, name) {
+		if !r.m.IsWithdrawn(taggersDir, name) {
 			out = append(out, name)
 		}
 	}

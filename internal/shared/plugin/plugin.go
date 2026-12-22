@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -117,7 +119,6 @@ var slotRules = map[string]slotRule{
 	SlotStatus:            {path: true},
 }
 
-// Slots are the slot names of this contract, in order.
 func Slots() []string {
 	out := make([]string, 0, len(slotRules))
 	for name := range slotRules {
@@ -171,7 +172,6 @@ type Slot struct {
 	Max   string `toml:"max" json:"max,omitempty"`
 }
 
-// Button reports whether the slot draws a button of the plugin's.
 func (s Slot) Button() bool { return len(slotRules[s.Slot].modes) > 0 }
 
 // Phase is how long a schedule slot may hold the run.
@@ -182,7 +182,6 @@ func (s Slot) Phase() time.Duration {
 	return DefaultPhase
 }
 
-// AppliesTo reports whether the slot shows on a file of the media kind.
 func (s Slot) AppliesTo(kind string) bool {
 	return s.Media == "" || slices.ContainsFunc(strings.Split(s.Media, ","), func(v string) bool { return strings.TrimSpace(v) == kind })
 }
@@ -336,11 +335,47 @@ func ParseJSON(data []byte) (Manifest, Report) {
 		r.refuse("a manifest is sent with contract 2")
 		return m, r
 	}
+	unknownJSON(data, &r)
 	for _, raw := range file.Settings {
 		m.Settings = append(m.Settings, raw.read(&r))
 	}
 	m.check(&r)
 	return m, r
+}
+
+func unknownJSON(data []byte, r *Report) {
+	var top map[string]json.RawMessage
+	_ = json.Unmarshal(data, &top)
+	warn := func(prefix string, obj map[string]json.RawMessage, of any) {
+		known := jsonKeys(of)
+		for _, k := range slices.Sorted(maps.Keys(obj)) {
+			if !slices.Contains(known, k) {
+				r.warn("unknown key %s%s", prefix, k)
+			}
+		}
+	}
+	warn("", top, Manifest{})
+	var slots []map[string]json.RawMessage
+	_ = json.Unmarshal(top["slot"], &slots)
+	for _, s := range slots {
+		warn("slot.", s, Slot{})
+	}
+	var settings map[string]map[string]json.RawMessage
+	_ = json.Unmarshal(top["settings"], &settings)
+	for _, k := range slices.Sorted(maps.Keys(settings)) {
+		warn("settings."+k+".", settings[k], rawSetting{})
+	}
+}
+
+func jsonKeys(v any) []string {
+	t := reflect.TypeOf(v)
+	var out []string
+	for i := range t.NumField() {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (m *Manifest) contract(r *Report) bool {

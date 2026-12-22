@@ -38,24 +38,25 @@ type Backend interface {
 }
 
 type Server struct {
-	cfg      config.Config
-	version  string
-	backend  Backend
-	store    *config.Store
-	digests  *models.Digests
-	queue    *queue
-	use      *modelUse
-	upscales *upscales
-	ctx      context.Context
-	stop     context.CancelFunc
-	catalog  func(name string) (worker.CatalogEntry, bool)
-	free     func(dir string) (int64, error)
-	mux      *http.ServeMux
+	cfg          config.Config
+	version      string
+	backend      Backend
+	store        *config.Store
+	digests      *models.Digests
+	queue        *queue
+	use          *modelUse
+	upscales     *upscales
+	ctx          context.Context
+	stop         context.CancelFunc
+	catalog      func(name string) (worker.CatalogEntry, bool)
+	free         func(dir string) (int64, error)
+	mux          *http.ServeMux
+	ProvidersOff func() map[string]string
 }
 
 func New(cfg config.Config, version string, backend Backend, store *config.Store, digests *models.Digests) *Server {
 	s := &Server{cfg: cfg, version: version, backend: backend, store: store, digests: digests, queue: newQueue(cfg.Parallel, cfg.Parallel),
-		use: newModelUse(), upscales: newUpscales(filepath.Join(cfg.Cache, ".upscale-cache")), catalog: models.Listed, free: freeSpace, mux: http.NewServeMux()}
+		use: newModelUse(), upscales: newUpscales(filepath.Join(cfg.Cache, ".upscale-cache")), catalog: func(name string) (worker.CatalogEntry, bool) { return models.Listed(cfg.Models, name) }, free: freeSpace, mux: http.NewServeMux()}
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	s.mux.HandleFunc("GET /health", s.health)
 	s.mux.HandleFunc("GET "+worker.PathInfo, s.auth(s.info))
@@ -128,6 +129,9 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		Formats:        []string{worker.FormatRGB8, worker.FormatPNG},
 		Loaded:         []string{},
 		Busy:           st.InUse || s.queue.busy(),
+	}
+	if s.ProvidersOff != nil {
+		info.ProvidersOff = s.ProvidersOff()
 	}
 	if asked(worker.KindUpscaler) {
 		info.Tasks = append(info.Tasks, worker.TaskUpscale)
@@ -291,10 +295,15 @@ func (s *Server) Idle(ctx context.Context, idle time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if s.backend.ReleaseIdle(idle) {
-				logx.Infof("infer: models unloaded after %s idle", idle)
-			}
+			s.releaseIdle(idle)
 		}
+	}
+}
+
+func (s *Server) releaseIdle(idle time.Duration) {
+	loaded := len(s.backend.Status().Loaded) > 0
+	if s.backend.ReleaseIdle(idle) && loaded {
+		logx.Infof("infer: models unloaded after %s idle", idle)
 	}
 }
 

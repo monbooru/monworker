@@ -178,13 +178,24 @@ function showActionFlash(html, kind) {
   } else {
     slot.innerHTML = '<div class="flash ' + cls + '">' + html + '</div>';
   }
+  timeActionFlash(slot, kind);
+}
+
+function timeActionFlash(slot, kind) {
   var token = String(Date.now()) + Math.random();
   slot.dataset.token = token;
-  if (kind === 'err' || /flash-(err|warn)/.test(slot.innerHTML)) return;
+  if (kind === 'err' || /flash-(err|warn)/.test(slot.innerHTML) || slot.querySelector('.flash a')) return;
   setTimeout(function() {
     if (slot.dataset.token === token) slot.innerHTML = '';
   }, 5000);
 }
+
+['htmx:afterSwap', 'htmx:oobAfterSwap'].forEach(function(name) {
+  document.body.addEventListener(name, function(e) {
+    var slot = e.detail && e.detail.target;
+    if (slot && slot.matches && slot.matches('[data-action-flash]')) timeActionFlash(slot);
+  });
+});
 
 function stashActionFlash(html, kind) {
   if (html) writeStash('action_flash', {h: html, k: kind || 'ok'});
@@ -346,6 +357,18 @@ function keyInDialog(e) {
   return true;
 }
 
+// The desktop profile's own section takes no digit, so the others keep theirs.
+function settingsSectionKey(e) {
+  if (!document.getElementById('settings-page') || !/^[0-9]$/.test(e.key)) return false;
+  var nth = e.key === '0' ? 9 : parseInt(e.key, 10) - 1;
+  var link = document.querySelectorAll('.settings-nav a:not([href="#desktop"])')[nth];
+  var sec = link && document.querySelector(link.getAttribute('href'));
+  if (!sec) return false;
+  e.preventDefault();
+  sec.scrollIntoView({ block: 'start' });
+  return true;
+}
+
 function toggleShortcutSheet(e) {
   var dlg = document.getElementById('shortcuts-help');
   if (!dlg) return false;
@@ -431,7 +454,7 @@ document.body.addEventListener('htmx:responseError', function(e) {
 });
 
 function showUnansweredNotice() {
-  const el = showPageNotice('The server did not answer: nothing was saved. Retry once it is back.');
+  const el = showPageNotice('The server did not answer: nothing was saved.');
   if (el) el.dataset.session = '1';
 }
 
@@ -464,11 +487,69 @@ function showConfirm(message, onOk, danger, okLabel, alt, focusCancel, note) {
   if (focusCancel === undefined ? danger : focusCancel) cancelBtn.focus(); else okBtn.focus();
 }
 
+function fieldChanged(el) {
+  if (!el.name || el.disabled || el.type === 'hidden' || el.type === 'submit' || el.type === 'button') return false;
+  if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
+  if (el.tagName === 'SELECT') {
+    var options = Array.from(el.options);
+    if (!el.multiple && !options.some(function(o) { return o.defaultSelected; })) return el.selectedIndex > 0;
+    return options.some(function(o) { return o.selected !== o.defaultSelected; });
+  }
+  return 'defaultValue' in el && el.value !== el.defaultValue;
+}
+
+function settleFields(form) {
+  Array.from(form.elements).forEach(function(el) {
+    if (el.type === 'checkbox' || el.type === 'radio') el.defaultChecked = el.checked;
+    else if (el.tagName === 'SELECT') Array.from(el.options).forEach(function(o) { o.defaultSelected = o.selected; });
+    else if (el.type !== 'hidden' && el.type !== 'file' && 'defaultValue' in el) el.defaultValue = el.value;
+  });
+}
+
+function unsavedSections(sent) {
+  var names = [];
+  document.querySelectorAll('.settings-section').forEach(function(section) {
+    var changed = Array.from(section.querySelectorAll('form')).some(function(form) {
+      return form !== sent && !form.closest('dialog') && Array.from(form.elements).some(fieldChanged);
+    });
+    var title = section.querySelector('h3');
+    if (changed && title) names.push(title.textContent.trim());
+  });
+  return names;
+}
+
+var reloading = null;
+
+document.body.addEventListener('htmx:beforeRequest', function(e) {
+  var elt = e.detail && e.detail.elt;
+  if (!e.defaultPrevented && elt && elt.dataset && 'reloads' in elt.dataset) reloading = elt;
+});
+
+document.body.addEventListener('htmx:afterRequest', function(e) {
+  var form = e.detail && e.detail.elt;
+  if (!form) return;
+  var failed = !e.detail.successful || /flash-err/.test(e.detail.xhr.responseText) || /"kind":"err"/.test(e.detail.xhr.getResponseHeader('HX-Trigger') || '');
+  if (failed && form === reloading) reloading = null;
+  if (failed || form.tagName !== 'FORM' || !form.closest('.settings-section')) return;
+  setTimeout(function() { settleFields(form); }, 0);
+});
+
+window.addEventListener('beforeunload', function(e) {
+  if (!reloading && document.querySelector('.settings-nav') && unsavedSections().length) e.preventDefault();
+});
+
 document.body.addEventListener('htmx:confirm', function(e) {
-  if (!e.detail || !e.detail.question) return;
-  e.preventDefault();
+  if (!e.detail) return;
   var elt = e.detail.elt;
   var ds = elt && elt.dataset ? elt.dataset : {};
+  var unsaved = 'reloads' in ds ? unsavedSections(elt) : [];
+  if (!e.detail.question && !unsaved.length) return;
+  e.preventDefault();
+  var lost = unsaved.length ? 'The unsaved changes in ' + unsaved.join(', ') + ' will be lost.' : '';
+  if (!e.detail.question) {
+    showConfirm('Reload the page?', function() { e.detail.issueRequest(true); }, lost, 'Discard changes');
+    return;
+  }
   var alt = null;
   if (ds.confirmAlt && ds.confirmAltUrl) {
     // The form's hidden fields carry the origin's identity.
@@ -488,7 +569,7 @@ document.body.addEventListener('htmx:confirm', function(e) {
     }};
   }
   var focusCancel = !!(elt && elt.hasAttribute && elt.hasAttribute('data-confirm-danger'));
-  showConfirm(e.detail.question, function() { e.detail.issueRequest(true); }, ds.confirmDanger, ds.confirmOk, alt, focusCancel, ds.confirmNote);
+  showConfirm(e.detail.question, function() { e.detail.issueRequest(true); }, [ds.confirmDanger, lost].filter(Boolean).join(' '), ds.confirmOk, alt, focusCancel, ds.confirmNote);
 });
 
 // htmx:confirm only fires for htmx requests, so hx-confirm on a plain form is

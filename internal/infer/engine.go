@@ -71,6 +71,8 @@ type session struct {
 	labels  int
 	threads int
 	calls   int
+	// limit is the longest run the GPU driver lets finish, 0 for any.
+	limit time.Duration
 }
 
 type fileStamp struct {
@@ -149,9 +151,11 @@ var lostPhrases = []string{"device] is lost", "device is lost", "device was lost
 func (e *Engine) lostDevice(err error) error {
 	if err != nil {
 		msg := strings.ToLower(err.Error())
-		if slices.ContainsFunc(lostPhrases, func(p string) bool { return strings.Contains(msg, p) }) {
-			lost := fmt.Errorf("%w: %v", ipc.ErrDeviceLost, err)
-			e.lost.CompareAndSwap(nil, &lost)
+		if !errors.Is(err, ipc.ErrDeviceLost) && slices.ContainsFunc(lostPhrases, func(p string) bool { return strings.Contains(msg, p) }) {
+			err = fmt.Errorf("%w: %v", ipc.ErrDeviceLost, err)
+		}
+		if errors.Is(err, ipc.ErrDeviceLost) {
+			e.lost.CompareAndSwap(nil, &err)
 		}
 	}
 	if p := e.lost.Load(); p != nil {
@@ -262,6 +266,9 @@ func (e *Engine) init() error {
 	if e.initialized {
 		return nil
 	}
+	if why := ProvidersOff()[e.cfg.Provider]; why != "" {
+		return fmt.Errorf("%s cannot run here: %s", e.cfg.Provider, why)
+	}
 	// CUDA caches JIT-compiled kernels under $HOME/.nv, which a container
 	// loses on restart; keep them in the cache folder unless
 	// CUDA_CACHE_PATH is already set.
@@ -292,10 +299,20 @@ func (e *Engine) init() error {
 	return nil
 }
 
+func noAdapter(goos string, loads func(string) bool) error {
+	if goos == "linux" && !loads("libvulkan.so.1") {
+		return errors.New("webgpu needs the Vulkan loader, libvulkan.so.1, which does not load here (package libvulkan1 on Debian and Ubuntu)")
+	}
+	return errors.New("webgpu found no GPU to run on; on Linux it needs a Vulkan driver, and /dev/dri in a container")
+}
+
 // Caller holds e.loads, not e.mu.
 func (e *Engine) load(f models.Folder) (_ *session, err error) {
 	start := time.Now()
 	s := &session{kind: f.Kind, scale: f.Scale, profile: f.Profile}
+	if e.cfg.Provider == "webgpu" {
+		s.limit = i915Limit("/")
+	}
 	// Before the reads: a write landing during the load then reloads.
 	s.stamps = stampsOf(f)
 	var labels []worker.Label
@@ -352,7 +369,7 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 	}
 	if s.s, err = ort.NewDynamicAdvancedSession(f.ModelPath(), []string{input.Name}, []string{outputs[outIdx].Name}, s.opts); err != nil {
 		if strings.Contains(err.Error(), "Failed to get a WebGPU adapter") {
-			return nil, errors.New("webgpu found no GPU to run on; on Linux it needs a Vulkan driver, and /dev/dri in a container")
+			return nil, noAdapter(runtime.GOOS, loads)
 		}
 		return nil, fmt.Errorf("create the ort session: %w", err)
 	}
@@ -497,13 +514,19 @@ func (s *session) run(frame []byte, read func(shape ort.Shape, data []float32) e
 	}
 	// The pool gets the buffer back only after Destroy: the tensor aliases it.
 	outputs := []ort.Value{nil}
+	start := time.Now()
 	runErr := s.s.Run([]ort.Value{inputTensor}, outputs)
+	took := time.Since(start)
 	_ = inputTensor.Destroy()
 	releaseTensor(s.size, tensor)
 	if runErr != nil {
 		return runErr
 	}
 	defer func() { _ = outputs[0].Destroy() }()
+	if s.limit > 0 && took >= s.limit {
+		return fmt.Errorf("%w: the run took %s, and Intel's Linux driver drops GPU work after %s; use a lighter model or cpu, or raise i915.request_timeout_ms",
+			ipc.ErrDeviceLost, took.Round(time.Second), s.limit)
+	}
 	outTensor, ok := outputs[0].(*ort.Tensor[float32])
 	if !ok {
 		return fmt.Errorf("unexpected output type: %T", outputs[0])

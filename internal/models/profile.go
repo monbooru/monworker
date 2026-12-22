@@ -1,6 +1,7 @@
 package models
 
 import (
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/shared/logx"
 	"github.com/monbooru/monworker/internal/shared/worker"
 )
@@ -91,9 +91,10 @@ func (p Profile) validate() error {
 	return nil
 }
 
-// A label file's extension picks the shipped model whose profile a
-// bare folder starts from.
-var heuristicProfiles = map[string]string{".csv": "wd-swinv2", ".txt": "joytag"}
+// A label file's extension picks the profile a bare folder starts from.
+//
+//go:embed heuristic
+var heuristicProfiles embed.FS
 
 func ResolveProfile(modelPath, taggerName, tagsFile string) (Profile, error) {
 	merged := Profile{Name: taggerName}
@@ -154,15 +155,16 @@ func (p *Profile) canonicalLabelFormat() {
 }
 
 func heuristicProfile(tagsFile string) *Profile {
-	name, ok := heuristicProfiles[strings.ToLower(filepath.Ext(tagsFile))]
-	if !ok {
+	ext := strings.ToLower(filepath.Ext(tagsFile))
+	if ext != ".csv" && ext != ".txt" {
 		return nil
 	}
-	data, err := registry.FS.ReadFile(path.Join(registry.TaggersDir, name, stockProfile))
+	file := path.Join("heuristic", ext[1:]+".json")
+	data, err := heuristicProfiles.ReadFile(file)
 	if err != nil {
 		return nil
 	}
-	p, ok, _ := parseProfileDoc(data, "embedded "+name)
+	p, ok, _ := parseProfileDoc(data, file)
 	if !ok {
 		return nil
 	}

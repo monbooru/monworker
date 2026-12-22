@@ -88,7 +88,6 @@ const MaxUpscaleSide = 8192
 // UpscaleKept is how long a result can be read once it is made.
 const UpscaleKept = 10 * time.Minute
 
-// UpscaleFits reports whether a frame's upscaled copy is within the limit.
 func UpscaleFits(width, height, scale int) bool {
 	return width > 0 && height > 0 && scale > 0 && width <= MaxUpscaleSide/scale && height <= MaxUpscaleSide/scale
 }
@@ -116,9 +115,12 @@ type Info struct {
 	// Provider is the one in use; Providers the ones that load here.
 	Provider  string   `json:"provider"`
 	Providers []string `json:"providers"`
-	Threads   int      `json:"threads"`
-	Slots     int      `json:"slots"`
-	ModelsDir string   `json:"models_dir,omitempty"`
+	// ProvidersOff are the providers that cannot load here, with why; an
+	// older worker leaves it out.
+	ProvidersOff map[string]string `json:"providers_off,omitempty"`
+	Threads      int               `json:"threads"`
+	Slots        int               `json:"slots"`
+	ModelsDir    string            `json:"models_dir,omitempty"`
 	// FreeBytes is the free space of the models directory; nil when the
 	// worker does not say.
 	FreeBytes      *int64   `json:"free_bytes,omitempty"`
@@ -200,6 +202,9 @@ type CatalogEntry struct {
 	// Differs names the files of Files that a received model's folder holds
 	// with another sha256, or lacks beside the ones it holds.
 	Differs []string `json:"differs,omitempty"`
+	// Legacy marks a tagger that runs with the worker's own copy of its
+	// registry files, kept for the ones installed before the registry sent them.
+	Legacy bool `json:"legacy,omitempty"`
 }
 
 // A file without Size and SHA256 cannot be sent to the worker.
@@ -516,10 +521,9 @@ func ReadTag(r *http.Request) (TagRequest, [][]byte, error) {
 	return req, frames, nil
 }
 
-// ErrTooLarge is a frame whose upscaled copy would pass the limit.
 var ErrTooLarge = fmt.Errorf("the upscaled frame would pass %d px a side", MaxUpscaleSide)
 
-// The largest frame a call may carry is one to double.
+// The smallest scale is 2, so no larger frame can fit MaxUpscaleSide.
 const maxUpscaleFrame = MaxUpscaleSide / 2 * MaxUpscaleSide / 2
 
 // WriteUpscale writes an upscale call's body, frame being an 8-bit RGB PNG;

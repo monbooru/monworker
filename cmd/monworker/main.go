@@ -70,6 +70,9 @@ func run(cfg config.Config) error {
 	if missing := infer.MissingRuntimeLibrary(); missing != "" {
 		logx.Warnf("infer: %s", missing)
 	}
+	if why := infer.ProvidersOff()[cfg.Provider]; why != "" {
+		logx.Warnf("infer: %s cannot run here: %s; no model will run", cfg.Provider, why)
+	}
 	if err := os.MkdirAll(cfg.Models, 0o755); err != nil {
 		logx.Warnf("models: %v", err)
 	}
@@ -90,6 +93,7 @@ func run(cfg config.Config) error {
 	defer child.Close()
 	digests := models.NewDigests(filepath.Join(cfg.Cache, "digests.json"))
 	srv := server.New(cfg, version, child, store, digests)
+	srv.ProvidersOff = infer.ProvidersOff
 	// The weights are read now rather than on monbooru's first listing,
 	// which would find every model not ready yet.
 	for _, f := range models.Scan(cfg.Models) {
@@ -154,7 +158,7 @@ func healthcheck(getenv func(string) string) int {
 	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
 		host = "127.0.0.1"
 	}
-	c := &http.Client{Timeout: 3 * time.Second}
+	c := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}}
 	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + "/health")
 	if err != nil {
 		return 1

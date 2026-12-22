@@ -20,8 +20,16 @@ import (
 )
 
 var client = &http.Client{
+	Transport:     direct(),
 	Timeout:       15 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// direct takes no proxy from the environment, which would be handed the tokens.
+func direct() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
 }
 
 type Offer struct {
