@@ -1,14 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/onnxtest"
@@ -77,5 +81,23 @@ func TestWithoutKindsTheAnswersAreThoseOfAWorkerWithoutTheUpscaler(t *testing.T)
 	}
 	if m := readyModel(t, c, "up"); m.Kind != worker.KindUpscaler || m.Scale != 4 || m.Input.Size != 576 {
 		t.Errorf("the upscaler = %+v", m)
+	}
+}
+
+type releasedBackend struct{ loadedBackend }
+
+func (b *releasedBackend) ReleaseIdle(time.Duration) bool { return true }
+
+func TestTheIdleReleaseSaysModelsUnloadedOnlyWhenSomeWere(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for _, loaded := range [][]string{nil, {"wd"}} {
+		out.Reset()
+		s := &Server{backend: &releasedBackend{loadedBackend{loaded: loaded}}}
+		s.releaseIdle(time.Minute)
+		if said := strings.Contains(out.String(), "models unloaded after 1m0s idle"); said != (len(loaded) > 0) {
+			t.Errorf("loaded %v: %q", loaded, out.String())
+		}
 	}
 }

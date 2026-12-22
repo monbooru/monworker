@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -311,5 +312,39 @@ func TestConformance_MatchesTheReferenceScores(t *testing.T) {
 	}
 	if ran == 0 {
 		t.Fatalf("no model of %s is installed in %s", evalDir, dir)
+	}
+}
+
+func TestAProviderRuledOutHereIsRefusedWithItsReason(t *testing.T) {
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "libonnxruntime.so")
+	writeFile(t, lib, "")
+	t.Setenv("ORT_LIB_PATH", lib)
+	folders := t.TempDir()
+	writeFile(t, filepath.Join(folders, "t", "model.onnx"), string(onnxtest.Tagger(4, 3)))
+	writeFile(t, filepath.Join(folders, "t", "tags.csv"), threeLabels)
+	e := New(Config{ModelsDir: folders, Provider: "tensorrt", Slots: 1, Threads: 1})
+	_, err := e.Run(context.Background(), ipc.RunRequest{Models: []string{"t"}, Size: 4, Frames: [][]byte{make([]byte, 48)}})
+	want := `model "t": tensorrt cannot run here: ` + ProvidersOff()["tensorrt"]
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+}
+
+func TestNoWebGPUAdapterNamesAVulkanLoaderThatDoesNotLoad(t *testing.T) {
+	none := func(string) bool { return false }
+	if err := noAdapter("linux", none); !strings.Contains(err.Error(), "libvulkan.so.1") {
+		t.Errorf("no loader: %v", err)
+	}
+	for name, err := range map[string]error{
+		"a loader":   noAdapter("linux", func(string) bool { return true }),
+		"on Windows": noAdapter("windows", none),
+	} {
+		if strings.Contains(err.Error(), "libvulkan") || !strings.HasPrefix(err.Error(), "webgpu found no GPU") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if loads("libvulkan-nowhere.so.1") {
+		t.Error("a library that is nowhere loads")
 	}
 }

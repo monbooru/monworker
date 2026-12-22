@@ -70,6 +70,9 @@ func run(cfg config.Config) error {
 	if missing := infer.MissingRuntimeLibrary(); missing != "" {
 		logx.Warnf("infer: %s", missing)
 	}
+	if why := infer.ProvidersOff()[cfg.Provider]; why != "" {
+		logx.Warnf("infer: %s cannot run here: %s; no model will run", cfg.Provider, why)
+	}
 	if err := os.MkdirAll(cfg.Models, 0o755); err != nil {
 		logx.Warnf("models: %v", err)
 	}

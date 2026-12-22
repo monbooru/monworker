@@ -131,7 +131,7 @@ func initError(lib string, err error, windows bool) error {
 	var code syscall.Errno
 	if windows && errors.As(err, &code) && (code == errModNotFound || code == errProcNotFound) {
 		if _, statErr := os.Stat(lib); statErr == nil {
-			return fmt.Errorf("load %s, which needs the latest Microsoft Visual C++ Redistributable (x64): %w", lib, err)
+			return visualC(lib, err)
 		}
 	}
 	return fmt.Errorf("ort init: %w", err)
@@ -141,7 +141,12 @@ func registerError(lib string, err error, windows bool) error {
 	if windows && slices.ContainsFunc([]syscall.Errno{errModNotFound, errProcNotFound}, func(code syscall.Errno) bool {
 		return strings.Contains(err.Error(), fmt.Sprintf("(Error %d:", code))
 	}) {
-		return fmt.Errorf("load %s, which needs the latest Microsoft Visual C++ Redistributable (x64): %w", lib, err)
+		return visualC(lib, err)
 	}
 	return fmt.Errorf("load %s: %w", lib, err)
+}
+
+// The package comes first: monbooru's status bar cuts a long path.
+func visualC(lib string, err error) error {
+	return fmt.Errorf("install the latest Microsoft Visual C++ Redistributable (x64), which %s needs: %w", lib, err)
 }

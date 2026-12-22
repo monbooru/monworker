@@ -296,10 +296,15 @@ func (s *Server) Idle(ctx context.Context, idle time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if s.backend.ReleaseIdle(idle) {
-				logx.Infof("infer: models unloaded after %s idle", idle)
-			}
+			s.releaseIdle(idle)
 		}
+	}
+}
+
+func (s *Server) releaseIdle(idle time.Duration) {
+	loaded := len(s.backend.Status().Loaded) > 0
+	if s.backend.ReleaseIdle(idle) && loaded {
+		logx.Infof("infer: models unloaded after %s idle", idle)
 	}
 }
 

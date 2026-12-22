@@ -39,7 +39,7 @@ func TestAWindowsRuntimeOnDiskThatDoesNotLoadNamesTheVisualCPackage(t *testing.T
 	}
 	for _, code := range []syscall.Errno{126, 127} {
 		err := initError(lib, loadErr(lib, code), true)
-		if !strings.Contains(err.Error(), "Microsoft Visual C++ Redistributable (x64)") || !errors.Is(err, code) {
+		if !strings.HasPrefix(err.Error(), "install the latest Microsoft Visual C++ Redistributable (x64), ") || !errors.Is(err, code) {
 			t.Errorf("code %d: %v", code, err)
 		}
 	}
@@ -64,7 +64,7 @@ func TestOnlyAMissingDLLOrFunctionBlamesVisualCForTheWebGPUPlugin(t *testing.T) 
 		return fmt.Errorf("Error loading \"C:\\mw\\onnxruntime_providers_webgpu.dll\" which is missing. (Error %d: \"%s\")", code, msg)
 	}
 	for _, err := range []error{ortErr(126, "The specified module could not be found."), ortErr(127, "The specified procedure could not be found.")} {
-		if got := registerError("plugin.dll", err, true); !strings.Contains(got.Error(), "Microsoft Visual C++ Redistributable (x64)") || !errors.Is(got, err) {
+		if got := registerError("plugin.dll", err, true); !strings.HasPrefix(got.Error(), "install the latest Microsoft Visual C++ Redistributable (x64), ") || !errors.Is(got, err) {
 			t.Errorf("%v: %v", err, got)
 		}
 	}

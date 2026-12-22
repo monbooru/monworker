@@ -266,6 +266,9 @@ func (e *Engine) init() error {
 	if e.initialized {
 		return nil
 	}
+	if why := ProvidersOff()[e.cfg.Provider]; why != "" {
+		return fmt.Errorf("%s cannot run here: %s", e.cfg.Provider, why)
+	}
 	// CUDA caches JIT-compiled kernels under $HOME/.nv, which a container
 	// loses on restart; keep them in the cache folder unless
 	// CUDA_CACHE_PATH is already set.
@@ -294,6 +297,13 @@ func (e *Engine) init() error {
 	}
 	e.initialized = true
 	return nil
+}
+
+func noAdapter(goos string, loads func(string) bool) error {
+	if goos == "linux" && !loads("libvulkan.so.1") {
+		return errors.New("webgpu needs the Vulkan loader, libvulkan.so.1, which does not load here (package libvulkan1 on Debian and Ubuntu)")
+	}
+	return errors.New("webgpu found no GPU to run on; on Linux it needs a Vulkan driver, and /dev/dri in a container")
 }
 
 // Caller holds e.loads, not e.mu.
@@ -359,7 +369,7 @@ func (e *Engine) load(f models.Folder) (_ *session, err error) {
 	}
 	if s.s, err = ort.NewDynamicAdvancedSession(f.ModelPath(), []string{input.Name}, []string{outputs[outIdx].Name}, s.opts); err != nil {
 		if strings.Contains(err.Error(), "Failed to get a WebGPU adapter") {
-			return nil, errors.New("webgpu found no GPU to run on; on Linux it needs a Vulkan driver, and /dev/dri in a container")
+			return nil, noAdapter(runtime.GOOS, loads)
 		}
 		return nil, fmt.Errorf("create the ort session: %w", err)
 	}
