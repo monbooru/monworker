@@ -45,8 +45,6 @@ func stockFile(modelsDir, name, file string) ([]byte, string, error) {
 	return data, p, err
 }
 
-// fromLegacy reports whether name runs with the legacy files: a tagger
-// installed before monbooru v2.0, for which no bundle was received.
 func fromLegacy(name string) bool { return !registry.Kept.Has(name) && legacy.Has(name) }
 
 // installedLegacy reports whether name is a legacy tagger with a folder in
@@ -102,10 +100,9 @@ func Listed(modelsDir, name string) (worker.CatalogEntry, bool) {
 	return loadModelDoc(modelsDir, name)
 }
 
-// Catalog lists the models the worker can fetch: the legacy taggers with a
-// folder, those received with the registry's manifest, then any other folder
-// with a model.json. Each entry's Command fetches what its folder still
-// misses.
+// Catalog lists the legacy taggers with a folder, the models received with
+// the registry's manifest, then any other folder with a model.json. Each
+// entry's Command fetches what its folder misses.
 func Catalog(modelsDir string) []worker.CatalogEntry {
 	var out []worker.CatalogEntry
 	listed := map[string]bool{}

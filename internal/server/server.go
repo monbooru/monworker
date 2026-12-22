@@ -38,20 +38,19 @@ type Backend interface {
 }
 
 type Server struct {
-	cfg      config.Config
-	version  string
-	backend  Backend
-	store    *config.Store
-	digests  *models.Digests
-	queue    *queue
-	use      *modelUse
-	upscales *upscales
-	ctx      context.Context
-	stop     context.CancelFunc
-	catalog  func(name string) (worker.CatalogEntry, bool)
-	free     func(dir string) (int64, error)
-	mux      *http.ServeMux
-	// ProvidersOff reads which providers cannot load here.
+	cfg          config.Config
+	version      string
+	backend      Backend
+	store        *config.Store
+	digests      *models.Digests
+	queue        *queue
+	use          *modelUse
+	upscales     *upscales
+	ctx          context.Context
+	stop         context.CancelFunc
+	catalog      func(name string) (worker.CatalogEntry, bool)
+	free         func(dir string) (int64, error)
+	mux          *http.ServeMux
 	ProvidersOff func() map[string]string
 }
 

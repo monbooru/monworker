@@ -1,7 +1,5 @@
-// Package legacy holds the registry files of the six taggers the worker
-// listed before monbooru v2.0 installed taggers with their bundle, so a
-// folder installed by the older command runs as it did. They go once
-// every such folder has been installed again through monloader.
+// Package legacy holds the registry files of six taggers whose folders were
+// installed by a command, with no bundle received, so they still run.
 package legacy
 
 import (
@@ -41,9 +39,6 @@ func Sums(name string) map[string]string {
 	entries, _ := files.ReadDir(path.Join(dir, name))
 	out := map[string]string{}
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
 		data, _ := files.ReadFile(path.Join(dir, name, e.Name()))
 		sum := sha256.Sum256(data)
 		out[e.Name()] = hex.EncodeToString(sum[:])

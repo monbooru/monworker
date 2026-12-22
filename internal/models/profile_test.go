@@ -160,7 +160,6 @@ func TestResolveProfile_BadSchemaVersionFallsThrough(t *testing.T) {
 	mustMkdirAll(t, dir, 0o755)
 	mustWriteFile(t, filepath.Join(dir, "tagger.json"), []byte(`{"version":999,"profile":{"activation":"logits"}}`), 0o644)
 	p := mustResolveProfile(t, tmp, "wd-swinv2", "tags.csv")
-
 	if p.Activation != "sigmoid_in_model" {
 		t.Errorf("schema-mismatch sidecar should not override legacy: got Activation=%q", p.Activation)
 	}
