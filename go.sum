@@ -1,5 +1,9 @@
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
+github.com/monbooru/moncore v0.0.0-20261226181209-7c06b69e6e2c h1:aT7faYec2tgqsS76W2BIbSJtck+JyilcbvTJlC9QKxU=
+github.com/monbooru/moncore v0.0.0-20261226181209-7c06b69e6e2c/go.mod h1:BdsN0d9KZZ8NdOsOraYVN+jlPtqQsC/RV/xTz922j6E=
+github.com/monbooru/monwire v0.0.0-20261226174835-cfbfa6049d59 h1:Lxm5/qTMdUEG258xgj16rbH21ZkfByGsZHNN2GyFoP8=
+github.com/monbooru/monwire v0.0.0-20261226174835-cfbfa6049d59/go.mod h1:jaWd+YABf1Ua+m5yOeWZnXRRgIz5YDlJlN3Csr/ji1c=
 github.com/yalue/onnxruntime_go v1.38.0 h1:rbEIjA428hAv5QD71NpkH7TT/Sg89cAuj8bRuwt8ZxQ=
 github.com/yalue/onnxruntime_go v1.38.0/go.mod h1:b4X26A8pekNb1ACJ58wAXgNKeUCGEAQ9dmACut9Sm/4=
 golang.org/x/image v0.48.0 h1:1AvuPcuoOTJpA7s4VZ5umrb90T3So0rkB/bSGmxkxik=
