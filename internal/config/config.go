@@ -224,16 +224,20 @@ func (s *Store) Remove(url string) error {
 	})
 }
 
-func (s *Store) RemoveByPeerToken(token string) (bool, error) {
-	found := false
+// RemoveByPeerToken removes the pairing token held and gives its address,
+// "" for none.
+func (s *Store) RemoveByPeerToken(token string) (string, error) {
+	var peer string
 	err := s.update(func(d *fileDoc) {
 		d.Pairings = slices.DeleteFunc(d.Pairings, func(q Pairing) bool {
 			hit := q.PeerToken == token
-			found = found || hit
+			if hit {
+				peer = q.URL
+			}
 			return hit
 		})
 	})
-	return found, err
+	return peer, err
 }
 
 func (s *Store) update(fn func(*fileDoc)) error {

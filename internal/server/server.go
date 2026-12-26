@@ -272,13 +272,13 @@ func nonNilS(v []float32) []float32 {
 }
 
 func (s *Server) pairRemove(w http.ResponseWriter, r *http.Request) {
-	found, err := s.store.RemoveByPeerToken(bearer(r))
+	peer, err := s.store.RemoveByPeerToken(bearer(r))
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "", err.Error())
 		return
 	}
-	if found {
-		logx.Infof("pairing: monbooru removed this worker")
+	if peer != "" {
+		logx.Infof("pairing: %s removed the worker", peer)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

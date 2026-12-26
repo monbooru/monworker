@@ -114,8 +114,11 @@ func TestPairingsSurviveAReload(t *testing.T) {
 	if got := again.Pairings(); len(got) != 2 || got[1].PeerToken != "3" {
 		t.Errorf("pairings = %+v", got)
 	}
-	if found, err := again.RemoveByPeerToken("2"); err != nil || !found || len(again.Pairings()) != 1 {
-		t.Errorf("remove: %v %v %+v", found, err, again.Pairings())
+	if peer, err := again.RemoveByPeerToken("2"); err != nil || peer != "http://b" || len(again.Pairings()) != 1 {
+		t.Errorf("remove: %q %v %+v", peer, err, again.Pairings())
+	}
+	if peer, err := again.RemoveByPeerToken("2"); err != nil || peer != "" {
+		t.Errorf("remove again: %q %v", peer, err)
 	}
 	if err := again.Remove("http://a"); err != nil || len(again.Pairings()) != 0 {
 		t.Errorf("remove by url: %v %+v", err, again.Pairings())
