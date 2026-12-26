@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/monbooru/monworker/internal/shared/worker"
+	"github.com/monbooru/monwire/worker"
 )
 
 func TestReadLabelsReadsEveryJSONShape(t *testing.T) {

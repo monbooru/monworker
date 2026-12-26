@@ -8,10 +8,10 @@ import (
 	"os/signal"
 	"syscall"
 
+	wireregistry "github.com/monbooru/monwire/registry"
 	"github.com/monbooru/monworker/internal/infer"
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/registry"
-	"github.com/monbooru/monworker/internal/shared/manifest"
 )
 
 func runChild(argv []string) {
@@ -29,7 +29,7 @@ func runChild(argv []string) {
 		fmt.Fprintln(os.Stderr, "monworker child: --addr is required")
 		os.Exit(2)
 	}
-	registry.Kept = registry.NewReceived(*registryFile, manifest.Key())
+	registry.Kept = registry.NewReceived(*registryFile, wireregistry.Key())
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT)
 	defer cancel()
 	if err := ipc.Serve(ctx, *addr, os.Getenv(ipc.TokenEnv), infer.New(cfg)); err != nil {

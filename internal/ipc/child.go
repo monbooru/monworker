@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/monbooru/monworker/internal/shared/logx"
+	"github.com/monbooru/moncore/logx"
 )
 
 // Child runs inference in a child process of the worker: only its exit

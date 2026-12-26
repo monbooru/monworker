@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
+	wireregistry "github.com/monbooru/monwire/registry"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/onnxtest"
 	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/registry/legacy"
-	"github.com/monbooru/monworker/internal/shared/manifest"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 const sentLabels = "id,name,category\n0,1girl,0\n1,hatsune miku,4\n"
@@ -33,8 +33,8 @@ func signBundle(t *testing.T, priv ed25519.PrivateKey, at time.Time, files map[s
 
 func signListing(t *testing.T, priv ed25519.PrivateKey, at time.Time, files, listed map[string]string, withdrawn ...string) []byte {
 	t.Helper()
-	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}}
-	b := manifest.Bundle{Files: map[string][]byte{}}
+	m := wireregistry.Manifest{Format: 1, At: at, Files: map[string]string{}}
+	b := wireregistry.Bundle{Files: map[string][]byte{}}
 	for p, data := range listed {
 		m.Files[p] = sha(data)
 	}
@@ -42,10 +42,10 @@ func signListing(t *testing.T, priv ed25519.PrivateKey, at time.Time, files, lis
 		m.Files[p], b.Files[p] = sha(data), []byte(data)
 	}
 	for _, w := range withdrawn {
-		m.Withdrawn = append(m.Withdrawn, manifest.Withdrawn{Kind: "taggers", Name: w})
+		m.Withdrawn = append(m.Withdrawn, wireregistry.Withdrawn{Kind: "taggers", Name: w})
 	}
 	body, _ := json.Marshal(m)
-	b.Signed = manifest.Signed{Manifest: body, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, body))}
+	b.Signed = wireregistry.Signed{Manifest: body, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, body))}
 	out, err := json.Marshal(b)
 	if err != nil {
 		t.Fatal(err)
@@ -112,13 +112,13 @@ func TestTheRegistryRouteRefusesWhatDoesNotCheck(t *testing.T) {
 		{"an older manifest", signBundle(t, priv, at.Add(-time.Hour), sentTagger()), http.StatusConflict, worker.CodeOlderManifest},
 		{"a withdrawn tagger", signBundle(t, priv, at, sentTagger(), "sent"), http.StatusUnprocessableEntity, worker.CodeWithdrawn},
 		{"a plugin", signBundle(t, priv, at, map[string]string{"plugins/x.json": "{}"}), http.StatusBadRequest, worker.CodeBadRequest},
-		{"a stale manifest", signBundle(t, priv, at.Add(-manifest.MaxAge-time.Hour), sentTagger()), http.StatusConflict, "stale_manifest"},
+		{"a stale manifest", signBundle(t, priv, at.Add(-wireregistry.MaxAge-time.Hour), sentTagger()), http.StatusConflict, "stale_manifest"},
 	} {
 		if status, code := statusOf(c.PutRegistry(ctx, tc.body)); status != tc.status || code != tc.code {
 			t.Errorf("%s: %d %s, want %d %s", tc.name, status, code, tc.status, tc.code)
 		}
 	}
-	tampered := manifest.Bundle{}
+	tampered := wireregistry.Bundle{}
 	_ = json.Unmarshal(signBundle(t, priv, at, sentTagger()), &tampered)
 	tampered.Files["taggers/sent/profile_default.json"] = []byte(`{"version": 1, "profile": {"input_size": 9}}`)
 	body, _ := json.Marshal(tampered)

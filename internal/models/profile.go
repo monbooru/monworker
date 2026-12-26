@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/monbooru/monworker/internal/shared/logx"
-	"github.com/monbooru/monworker/internal/shared/worker"
+	"github.com/monbooru/moncore/logx"
+	"github.com/monbooru/monwire/worker"
 )
 
 const profileSchemaVersion = 1

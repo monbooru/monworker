@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
+	wireregistry "github.com/monbooru/monwire/registry"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/registry/legacy"
-	"github.com/monbooru/monworker/internal/shared/manifest"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 func receive(t *testing.T, priv ed25519.PrivateKey, at time.Time, name, from string, withdrawn ...string) {
@@ -44,23 +44,23 @@ func receiveFiles(t *testing.T, priv ed25519.PrivateKey, at time.Time, name stri
 	for file, data := range files {
 		byPath["taggers/"+name+"/"+file] = data
 	}
-	var gone []manifest.Withdrawn
+	var gone []wireregistry.Withdrawn
 	for _, w := range withdrawn {
-		gone = append(gone, manifest.Withdrawn{Kind: "taggers", Name: w})
+		gone = append(gone, wireregistry.Withdrawn{Kind: "taggers", Name: w})
 	}
 	receivePaths(t, priv, at, byPath, gone...)
 }
 
-func receivePaths(t *testing.T, priv ed25519.PrivateKey, at time.Time, files map[string][]byte, withdrawn ...manifest.Withdrawn) {
+func receivePaths(t *testing.T, priv ed25519.PrivateKey, at time.Time, files map[string][]byte, withdrawn ...wireregistry.Withdrawn) {
 	t.Helper()
-	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}, Withdrawn: withdrawn}
-	b := manifest.Bundle{Files: map[string][]byte{}}
+	m := wireregistry.Manifest{Format: 1, At: at, Files: map[string]string{}, Withdrawn: withdrawn}
+	b := wireregistry.Bundle{Files: map[string][]byte{}}
 	for p, data := range files {
 		sum := sha256.Sum256(data)
 		m.Files[p], b.Files[p] = hex.EncodeToString(sum[:]), data
 	}
 	body, _ := json.Marshal(m)
-	b.Signed = manifest.Signed{Manifest: body, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, body))}
+	b.Signed = wireregistry.Signed{Manifest: body, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, body))}
 	if err := registry.Kept.Accept(b); err != nil {
 		t.Fatal(err)
 	}

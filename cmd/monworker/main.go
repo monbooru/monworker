@@ -14,6 +14,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/monbooru/moncore/fsx"
+	"github.com/monbooru/moncore/logx"
+	"github.com/monbooru/monwire"
+	wireregistry "github.com/monbooru/monwire/registry"
 	"github.com/monbooru/monworker/internal/config"
 	"github.com/monbooru/monworker/internal/infer"
 	"github.com/monbooru/monworker/internal/ipc"
@@ -21,9 +25,6 @@ import (
 	"github.com/monbooru/monworker/internal/pair"
 	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/server"
-	"github.com/monbooru/monworker/internal/shared/fsx"
-	"github.com/monbooru/monworker/internal/shared/logx"
-	"github.com/monbooru/monworker/internal/shared/manifest"
 )
 
 var version = "dev"
@@ -86,7 +87,7 @@ func run(cfg config.Config) error {
 	models.Sweep(cfg.Models)
 	_ = os.RemoveAll(filepath.Join(cfg.Cache, ".openvino-cache"))
 	registryFile := filepath.Join(filepath.Dir(cfg.File), "monworker-registry.json")
-	registry.Kept = registry.NewReceived(registryFile, manifest.Key())
+	registry.Kept = registry.NewReceived(registryFile, wireregistry.Key())
 	child := &ipc.Child{Args: []string{"child",
 		"--models", cfg.Models, "--cache", cfg.Cache, "--registry", registryFile, "--provider", cfg.Provider,
 		"--threads", strconv.Itoa(cfg.Threads), "--slots", strconv.Itoa(cfg.Parallel)}}
@@ -159,7 +160,7 @@ func healthcheck(getenv func(string) string) int {
 		host = "127.0.0.1"
 	}
 	c := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}}
-	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + "/health")
+	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + monwire.PathHealth)
 	if err != nil {
 		return 1
 	}

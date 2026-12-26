@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/config"
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 type fakeBackend struct {

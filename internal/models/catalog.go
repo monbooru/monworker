@@ -11,10 +11,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/monbooru/moncore/logx"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/registry"
 	"github.com/monbooru/monworker/internal/registry/legacy"
-	"github.com/monbooru/monworker/internal/shared/logx"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 const (
@@ -79,7 +79,7 @@ func loadModelDoc(modelsDir, name string) (worker.CatalogEntry, bool) {
 
 // KindOf is the kind name's model.json gives; a folder without one is a
 // tagger.
-func KindOf(modelsDir, name string) string { return modelDoc(modelsDir, name).Kind }
+func KindOf(modelsDir, name string) worker.Kind { return modelDoc(modelsDir, name).Kind }
 
 func modelDoc(modelsDir, name string) worker.ModelFile {
 	var doc worker.ModelFile

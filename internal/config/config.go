@@ -17,8 +17,8 @@ import (
 	"sync"
 
 	"github.com/BurntSushi/toml"
-	"github.com/monbooru/monworker/internal/shared/contract"
-	"github.com/monbooru/monworker/internal/shared/fsx"
+	"github.com/monbooru/moncore/fsx"
+	"github.com/monbooru/monwire"
 )
 
 var (
@@ -54,7 +54,7 @@ func Parse(argv []string, getenv func(string) string) (Config, error) {
 	fs := flag.NewFlagSet("monworker", flag.ContinueOnError)
 	c := Config{}
 	fs.StringVar(&c.File, "config", "./monworker.toml", "where the pairings are kept")
-	fs.StringVar(&c.Listen, "listen", "0.0.0.0:"+contract.PortMonworker, "address to listen on")
+	fs.StringVar(&c.Listen, "listen", "0.0.0.0:"+monwire.PortMonworker, "address to listen on")
 	fs.StringVar(&c.Advertise, "advertise", "", "address monbooru calls the worker at (default: the one it sees)")
 	fs.StringVar(&c.Models, "models", "./models", "models directory")
 	fs.StringVar(&c.Cache, "cache", "", "the providers' compile caches (default: beside -config)")

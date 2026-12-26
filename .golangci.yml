@@ -9,7 +9,3 @@ linters:
     presets:
       - std-error-handling
       - common-false-positives
-    rules:
-      - path: internal/shared/
-        linters:
-          - unused

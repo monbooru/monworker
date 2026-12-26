@@ -3,3 +3,5 @@ dist
 stage
 tools
 models
+go.work
+go.work.sum

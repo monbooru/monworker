@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/onnxtest"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 const threeLabels = "id,name,category\n0,red,0\n1,green,0\n2,blue,0\n"

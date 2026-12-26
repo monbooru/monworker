@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/monbooru/monworker/internal/shared/desktop"
+	"github.com/monbooru/moncore/desktop"
 )
 
 // sharedLibPath tries the executable's directory first so a bundled

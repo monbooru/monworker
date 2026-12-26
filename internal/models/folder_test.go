@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/onnxtest"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 func TestALegacyTaggersFolderDoesNotReplaceItsStockFiles(t *testing.T) {

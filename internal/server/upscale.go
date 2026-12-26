@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monbooru/moncore/httpx"
+	"github.com/monbooru/moncore/logx"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
-	"github.com/monbooru/monworker/internal/shared/contract"
-	"github.com/monbooru/monworker/internal/shared/logx"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 // upscales holds the jobs by id, in memory, and their results in dir.
@@ -100,12 +100,12 @@ func (s *Server) postUpscale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if models.ValidateName(req.Model) != nil {
-		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no upscaler "+req.Model)
+		httpx.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no upscaler "+req.Model)
 		return
 	}
 	names := []string{req.Model}
 	if _, ok := s.use.call(names); !ok {
-		contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, req.Model+" is being installed or removed")
+		httpx.WriteError(w, http.StatusConflict, worker.CodeNotReady, req.Model+" is being installed or removed")
 		return
 	}
 	started := false
@@ -116,7 +116,7 @@ func (s *Server) postUpscale(w http.ResponseWriter, r *http.Request) {
 	}()
 	f := models.Open(s.cfg.Models, req.Model)
 	if f.Kind != worker.KindUpscaler {
-		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no upscaler "+req.Model)
+		httpx.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no upscaler "+req.Model)
 		return
 	}
 	side := 0
@@ -124,7 +124,7 @@ func (s *Server) postUpscale(w http.ResponseWriter, r *http.Request) {
 		side, err = f.InputSide()
 	}
 	if err != nil {
-		contract.WriteError(w, http.StatusConflict, worker.CodeNotReady, req.Model+": "+err.Error())
+		httpx.WriteError(w, http.StatusConflict, worker.CodeNotReady, req.Model+": "+err.Error())
 		return
 	}
 	pix, width, height, err := worker.DecodeUpscale(frame, f.Scale)
@@ -153,15 +153,15 @@ func (s *Server) postUpscale(w http.ResponseWriter, r *http.Request) {
 			logx.Infof("upscale: %dx%d with %s in %s", width, height, req.Model, time.Since(start).Round(100*time.Millisecond))
 		}
 	}()
-	contract.WriteJSON(w, http.StatusAccepted, worker.UpscaleJob{ID: id})
+	httpx.WriteJSON(w, http.StatusAccepted, worker.UpscaleJob{ID: id})
 }
 
 func writeFrameError(w http.ResponseWriter, err error) {
 	if errors.Is(err, worker.ErrTooLarge) {
-		contract.WriteError(w, http.StatusRequestEntityTooLarge, worker.CodeTooLarge, err.Error())
+		httpx.WriteError(w, http.StatusRequestEntityTooLarge, worker.CodeTooLarge, err.Error())
 		return
 	}
-	contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
+	httpx.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
 }
 
 // Each tile is its own call in the queue, so a tag call can run between two.
@@ -225,7 +225,7 @@ func (s *Server) getUpscale(w http.ResponseWriter, r *http.Request) {
 		jobGone(w)
 		return
 	}
-	contract.WriteJSON(w, http.StatusOK, p)
+	httpx.WriteJSON(w, http.StatusOK, p)
 }
 
 func (s *Server) getUpscaleResult(w http.ResponseWriter, r *http.Request) {
@@ -236,10 +236,10 @@ func (s *Server) getUpscaleResult(w http.ResponseWriter, r *http.Request) {
 		jobGone(w)
 		return
 	case p.Error != "":
-		contract.WriteError(w, http.StatusConflict, worker.CodeNotDone, "the upscale failed: "+p.Error)
+		httpx.WriteError(w, http.StatusConflict, worker.CodeNotDone, "the upscale failed: "+p.Error)
 		return
 	case p.Done < p.Total:
-		contract.WriteError(w, http.StatusConflict, worker.CodeNotDone, fmt.Sprintf("the upscale is at tile %d of %d", p.Done, p.Total))
+		httpx.WriteError(w, http.StatusConflict, worker.CodeNotDone, fmt.Sprintf("the upscale is at tile %d of %d", p.Done, p.Total))
 		return
 	}
 	f, err := os.Open(s.upscales.path(id))
@@ -263,7 +263,7 @@ func (s *Server) deleteUpscale(w http.ResponseWriter, r *http.Request) {
 }
 
 func jobGone(w http.ResponseWriter) {
-	contract.WriteError(w, http.StatusNotFound, worker.CodeJobGone, "no such upscale: deleted, expired, or lost with a restart")
+	httpx.WriteError(w, http.StatusNotFound, worker.CodeJobGone, "no such upscale: deleted, expired, or lost with a restart")
 }
 
 // tiler cuts an RGB8 frame into squares of side px, each showing

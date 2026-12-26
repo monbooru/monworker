@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monbooru/moncore/logx"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/registry"
-	"github.com/monbooru/monworker/internal/shared/logx"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 type Folder struct {
 	Name      string
 	Dir       string
-	Kind      string
+	Kind      worker.Kind
 	Scale     int
 	ModelFile string
 	LabelFile string

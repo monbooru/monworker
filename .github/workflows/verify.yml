@@ -45,7 +45,7 @@ jobs:
         env:
           GOOS: windows
           CGO_ENABLED: 0
-        run: go build ./internal/config ./internal/ipc ./internal/models ./internal/pair ./internal/registry ./internal/server ./internal/shared/...
+        run: go build ./internal/config ./internal/ipc ./internal/models ./internal/pair ./internal/registry ./internal/server
 
       - name: Vet
         run: go vet ./...

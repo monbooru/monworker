@@ -17,10 +17,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/monbooru/moncore/logx"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
-	"github.com/monbooru/monworker/internal/shared/logx"
-	"github.com/monbooru/monworker/internal/shared/worker"
 	ort "github.com/yalue/onnxruntime_go"
 )
 
@@ -60,7 +60,7 @@ func New(cfg Config) *Engine {
 }
 
 type session struct {
-	kind    string
+	kind    worker.Kind
 	scale   int
 	stamps  []fileStamp
 	s       *ort.DynamicAdvancedSession
@@ -166,7 +166,7 @@ func (e *Engine) lostDevice(err error) error {
 
 // hold readies the sessions of names, all of one kind, for a call of size px
 // frames and waits for its threads; done gives them back.
-func (e *Engine) hold(ctx context.Context, names []string, kind string, size int, interactive bool) (run []*session, done func(), err error) {
+func (e *Engine) hold(ctx context.Context, names []string, kind worker.Kind, size int, interactive bool) (run []*session, done func(), err error) {
 	e.mu.Lock()
 	run, err = e.prepare(names, kind)
 	if err != nil {
@@ -203,7 +203,7 @@ func (e *Engine) hold(ctx context.Context, names []string, kind string, size int
 // prepare returns the sessions of names, loading what is missing and
 // reloading what changed on disk once no call runs it. Caller holds e.mu,
 // which a load lets go of: one model loads at a time, beside the calls.
-func (e *Engine) prepare(names []string, kind string) ([]*session, error) {
+func (e *Engine) prepare(names []string, kind worker.Kind) ([]*session, error) {
 	out := make([]*session, len(names))
 	for i, name := range names {
 		if err := models.ValidateName(name); err != nil {

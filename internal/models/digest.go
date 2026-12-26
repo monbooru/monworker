@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monbooru/moncore/fsx"
+	"github.com/monbooru/moncore/logx"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/registry"
-	"github.com/monbooru/monworker/internal/shared/fsx"
-	"github.com/monbooru/monworker/internal/shared/logx"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 // Digests names a model by the bytes of its weights, label file if any and

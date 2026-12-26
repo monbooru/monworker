@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
 	"github.com/monbooru/monworker/internal/onnxtest"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 func TestBudgetServesInTurnAndGivesBackACancelledShare(t *testing.T) {

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monbooru/monwire/registry"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/onnxtest"
 	"github.com/monbooru/monworker/internal/registry/legacy"
-	"github.com/monbooru/monworker/internal/shared/manifest"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 func installUpscaler(t *testing.T, dir, name, doc string, model []byte, others map[string]string) Folder {
@@ -135,7 +135,7 @@ func TestAReceivedUpscalerIsInTheCatalogUntilItIsWithdrawn(t *testing.T) {
 		}
 	}
 	runs()
-	receivePaths(t, priv, at.Add(time.Minute), nil, manifest.Withdrawn{Kind: "plugins", Name: "viewer"})
+	receivePaths(t, priv, at.Add(time.Minute), nil, registry.Withdrawn{Kind: "plugins", Name: "viewer"})
 	if _, ok := Listed(dir, "sent-x2"); ok {
 		t.Error("a withdrawn upscaler is still listed")
 	}

@@ -16,14 +16,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/monbooru/moncore/desktop"
+	"github.com/monbooru/moncore/fsx"
+	"github.com/monbooru/moncore/httpx"
+	"github.com/monbooru/moncore/logx"
+	wireregistry "github.com/monbooru/monwire/registry"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/models"
 	"github.com/monbooru/monworker/internal/registry"
-	"github.com/monbooru/monworker/internal/shared/contract"
-	"github.com/monbooru/monworker/internal/shared/desktop"
-	"github.com/monbooru/monworker/internal/shared/fsx"
-	"github.com/monbooru/monworker/internal/shared/logx"
-	"github.com/monbooru/monworker/internal/shared/manifest"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 // modelUse keeps a model from being changed while a tag call holds it,
@@ -99,34 +99,34 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 	name, file := r.PathValue("name"), r.PathValue("file")
 	entry, ok := s.catalog(name)
 	if !ok {
-		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name+" in the catalog")
+		httpx.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name+" in the catalog")
 		return
 	}
 	i := slices.IndexFunc(entry.Files, func(f worker.CatalogFile) bool { return f.Filename == file })
 	if i < 0 || !registry.PlainName(file) {
-		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownFile, "no file "+file+" in the catalog's "+name)
+		httpx.WriteError(w, http.StatusNotFound, worker.CodeUnknownFile, "no file "+file+" in the catalog's "+name)
 		return
 	}
 	want := entry.Files[i]
 	if want.Size <= 0 || want.SHA256 == "" {
-		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownFile, "the catalog has no size and sha256 for "+name+"/"+file+": install it with its command")
+		httpx.WriteError(w, http.StatusNotFound, worker.CodeUnknownFile, "the catalog has no size and sha256 for "+name+"/"+file+": install it with its command")
 		return
 	}
 	if r.ContentLength != want.Size {
-		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, fmt.Sprintf("%s/%s is %d bytes, not %d", name, file, want.Size, r.ContentLength))
+		httpx.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, fmt.Sprintf("%s/%s is %d bytes, not %d", name, file, want.Size, r.ContentLength))
 		return
 	}
 	if free, err := s.free(s.cfg.Models); err == nil && free < want.Size+worker.FreeMargin {
-		contract.WriteError(w, http.StatusInsufficientStorage, worker.CodeNoSpace, fmt.Sprintf("%s/%s needs %d bytes free and %d MiB more, the models folder has %d", name, file, want.Size, worker.FreeMargin>>20, free))
+		httpx.WriteError(w, http.StatusInsufficientStorage, worker.CodeNoSpace, fmt.Sprintf("%s/%s needs %d bytes free and %d MiB more, the models folder has %d", name, file, want.Size, worker.FreeMargin>>20, free))
 		return
 	}
 	if !s.use.change(name) {
-		contract.WriteError(w, http.StatusConflict, worker.CodeInUse, name+" is in use")
+		httpx.WriteError(w, http.StatusConflict, worker.CodeInUse, name+" is in use")
 		return
 	}
 	defer s.use.changed(name)
 	if err := s.backend.Unload(r.Context(), name); err != nil {
-		contract.WriteError(w, http.StatusInternalServerError, "", "unload "+name+": "+err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, "", "unload "+name+": "+err.Error())
 		return
 	}
 	dir := filepath.Join(s.cfg.Models, name)
@@ -153,13 +153,13 @@ func (s *Server) putFile(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case errors.Is(err, errBadHash):
-			contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeBadHash, name+"/"+file+": "+err.Error())
+			httpx.WriteError(w, http.StatusUnprocessableEntity, worker.CodeBadHash, name+"/"+file+": "+err.Error())
 		case body.err != nil:
 			logx.Infof("models: %s/%s cut short: %v", name, file, body.err)
-			contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, name+"/"+file+" cut short: "+body.err.Error())
+			httpx.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, name+"/"+file+" cut short: "+body.err.Error())
 		default:
 			logx.Warnf("models: write %s: %v", path, err)
-			contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
+			httpx.WriteError(w, http.StatusInternalServerError, "", err.Error())
 		}
 		return
 	}
@@ -199,31 +199,31 @@ func (s *Server) dropAllReplaced(ctx context.Context) {
 const maxBundle = 4 << 20
 
 func (s *Server) putRegistry(w http.ResponseWriter, r *http.Request) {
-	var b manifest.Bundle
+	var b wireregistry.Bundle
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBundle)).Decode(&b); err != nil {
-		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, "not the registry's bundle: "+err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, "not the registry's bundle: "+err.Error())
 		return
 	}
 	for _, name := range registry.UpscalersIn(b.Files) {
 		if models.OwnTagger(s.cfg.Models, name) {
-			contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, "a tagger's folder is named "+name+" here")
+			httpx.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, "a tagger's folder is named "+name+" here")
 			return
 		}
 	}
 	switch err := registry.Kept.Accept(b); {
-	case errors.Is(err, manifest.ErrOlder):
-		contract.WriteError(w, http.StatusConflict, worker.CodeOlderManifest, err.Error())
-	case errors.Is(err, manifest.ErrStale):
-		contract.WriteError(w, http.StatusConflict, worker.CodeStaleManifest, "the registry's signed list is more than 7 days old")
-	case errors.Is(err, manifest.ErrWithdrawn):
-		contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeWithdrawn, err.Error())
+	case errors.Is(err, wireregistry.ErrOlder):
+		httpx.WriteError(w, http.StatusConflict, worker.CodeOlderManifest, err.Error())
+	case errors.Is(err, wireregistry.ErrStale):
+		httpx.WriteError(w, http.StatusConflict, worker.CodeStaleManifest, "the registry's signed list is more than 7 days old")
+	case errors.Is(err, wireregistry.ErrWithdrawn):
+		httpx.WriteError(w, http.StatusUnprocessableEntity, worker.CodeWithdrawn, err.Error())
 	case errors.Is(err, registry.ErrNotModel):
-		contract.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
-	case errors.Is(err, manifest.ErrSignature), errors.Is(err, manifest.ErrFormat), errors.Is(err, manifest.ErrNotListed):
-		contract.WriteError(w, http.StatusUnprocessableEntity, worker.CodeBadManifest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, worker.CodeBadRequest, err.Error())
+	case errors.Is(err, wireregistry.ErrSignature), errors.Is(err, wireregistry.ErrFormat), errors.Is(err, wireregistry.ErrNotListed):
+		httpx.WriteError(w, http.StatusUnprocessableEntity, worker.CodeBadManifest, err.Error())
 	case err != nil:
 		logx.Warnf("registry: %v", err)
-		contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, "", err.Error())
 	default:
 		if len(b.Files) == 0 {
 			logx.Infof("registry: took the signed manifest")
@@ -239,21 +239,21 @@ func (s *Server) deleteModel(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	dir := filepath.Join(s.cfg.Models, name)
 	if fi, err := os.Stat(dir); models.ValidateName(name) != nil || err != nil || !fi.IsDir() {
-		contract.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
+		httpx.WriteError(w, http.StatusNotFound, worker.CodeUnknownModel, "no model "+name)
 		return
 	}
 	if !s.use.change(name) {
-		contract.WriteError(w, http.StatusConflict, worker.CodeInUse, name+" is in use")
+		httpx.WriteError(w, http.StatusConflict, worker.CodeInUse, name+" is in use")
 		return
 	}
 	defer s.use.changed(name)
 	if err := s.backend.Unload(r.Context(), name); err != nil {
-		contract.WriteError(w, http.StatusInternalServerError, "", "unload "+name+": "+err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, "", "unload "+name+": "+err.Error())
 		return
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		logx.Warnf("models: remove %s: %v", dir, err)
-		contract.WriteError(w, http.StatusInternalServerError, "", err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, "", err.Error())
 		return
 	}
 	logx.Infof("models: removed %s", name)

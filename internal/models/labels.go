@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/monbooru/monworker/internal/shared/worker"
+	"github.com/monbooru/monwire/worker"
 )
 
 // ReadLabels reads a label file in output order. Names are left as the

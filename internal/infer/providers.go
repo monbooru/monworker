@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/monbooru/monworker/internal/shared/logx"
+	"github.com/monbooru/moncore/logx"
 	ort "github.com/yalue/onnxruntime_go"
 )
 

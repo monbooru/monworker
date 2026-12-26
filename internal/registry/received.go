@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monbooru/moncore/fsx"
+	"github.com/monbooru/moncore/logx"
+	wireregistry "github.com/monbooru/monwire/registry"
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/registry/legacy"
-	"github.com/monbooru/monworker/internal/shared/fsx"
-	"github.com/monbooru/monworker/internal/shared/logx"
-	"github.com/monbooru/monworker/internal/shared/manifest"
-	"github.com/monbooru/monworker/internal/shared/worker"
 )
 
 // ErrNotModel is a signed bundle whose files make no model this worker takes.
@@ -43,7 +43,7 @@ type Received struct {
 	mu        sync.RWMutex
 	kept      keptFile
 	upscalers map[string]upscaler
-	m         manifest.Manifest
+	m         wireregistry.Manifest
 	size      int64
 	mod       time.Time
 }
@@ -51,10 +51,10 @@ type Received struct {
 // keptFile keeps each model's files with the manifest they came with, which a
 // newer one need not list. Upscalers is by model, then by plugin.
 type keptFile struct {
-	manifest.Signed
-	Taggers   map[string]manifest.Bundle            `json:"taggers"`
-	Upscalers map[string]map[string]manifest.Bundle `json:"plugin_models,omitempty"`
-	Past      map[string][]string                   `json:"past_files,omitempty"`
+	wireregistry.Signed
+	Taggers   map[string]wireregistry.Bundle            `json:"taggers"`
+	Upscalers map[string]map[string]wireregistry.Bundle `json:"plugin_models,omitempty"`
+	Past      map[string][]string                       `json:"past_files,omitempty"`
 }
 
 // upscaler is a received one as the plugin file that came last declares it,
@@ -101,12 +101,12 @@ func (r *Received) load() {
 		logx.Warnf("registry: %s: %v", r.file, err)
 		return
 	}
-	m, err := manifest.Verify(r.key, k.Signed)
+	m, err := wireregistry.Verify(r.key, k.Signed)
 	if err != nil {
 		logx.Warnf("registry: %s: %v", r.file, err)
 		return
 	}
-	maps.DeleteFunc(k.Taggers, func(name string, b manifest.Bundle) bool {
+	maps.DeleteFunc(k.Taggers, func(name string, b wireregistry.Bundle) bool {
 		_, err := b.Verify(r.key)
 		if err == nil {
 			err = checkTagger(name, b.Files)
@@ -117,7 +117,7 @@ func (r *Received) load() {
 		return err != nil
 	})
 	for name, byPlugin := range k.Upscalers {
-		maps.DeleteFunc(byPlugin, func(plugin string, b manifest.Bundle) bool {
+		maps.DeleteFunc(byPlugin, func(plugin string, b wireregistry.Bundle) bool {
 			_, err := b.Verify(r.key)
 			m, ok := declared(plugin, b.Files)[name]
 			if err == nil && !ok {
@@ -175,12 +175,12 @@ func PlainName(name string) bool {
 
 func pluginPath(name string) string { return pluginsDir + "/" + name + ".json" }
 
-func (r *Received) resolve(k keptFile, m manifest.Manifest) map[string]upscaler {
+func (r *Received) resolve(k keptFile, m wireregistry.Manifest) map[string]upscaler {
 	out := map[string]upscaler{}
 	for name, byPlugin := range k.Upscalers {
 		for _, plugin := range slices.Sorted(maps.Keys(byPlugin)) {
 			b := byPlugin[plugin]
-			its, err := manifest.Verify(r.key, b.Signed)
+			its, err := wireregistry.Verify(r.key, b.Signed)
 			if err != nil {
 				continue
 			}
@@ -292,7 +292,7 @@ func UpscalersIn(files map[string][]byte) []string {
 // Accept refuses a bundle older than the newest manifest taken. Each model it
 // carries, a legacy tagger included, runs with its files from then on; the
 // others keep theirs, whatever the manifest lists.
-func (r *Received) Accept(b manifest.Bundle) error {
+func (r *Received) Accept(b wireregistry.Bundle) error {
 	m, err := b.Verify(r.key)
 	if err != nil {
 		return err
@@ -306,12 +306,12 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	}
 	for name := range g.taggers {
 		if m.IsWithdrawn(taggersDir, name) {
-			return fmt.Errorf("%s: %w", name, manifest.ErrWithdrawn)
+			return fmt.Errorf("%s: %w", name, wireregistry.ErrWithdrawn)
 		}
 	}
 	for plugin := range g.plugins {
 		if m.IsWithdrawn(pluginsDir, plugin) {
-			return fmt.Errorf("%s: %w", plugin, manifest.ErrWithdrawn)
+			return fmt.Errorf("%s: %w", plugin, wireregistry.ErrWithdrawn)
 		}
 	}
 	r.mu.Lock()
@@ -320,14 +320,14 @@ func (r *Received) Accept(b manifest.Bundle) error {
 	if err := m.NotOlder(r.m.At); err != nil {
 		return err
 	}
-	kept := keptFile{Signed: b.Signed, Taggers: map[string]manifest.Bundle{}, Upscalers: map[string]map[string]manifest.Bundle{}, Past: map[string][]string{}}
+	kept := keptFile{Signed: b.Signed, Taggers: map[string]wireregistry.Bundle{}, Upscalers: map[string]map[string]wireregistry.Bundle{}, Past: map[string][]string{}}
 	maps.Copy(kept.Taggers, r.kept.Taggers)
 	maps.Copy(kept.Past, r.kept.Past)
 	for name, byPlugin := range r.kept.Upscalers {
 		kept.Upscalers[name] = maps.Clone(byPlugin)
 	}
 	for name, files := range g.taggers {
-		kept.Taggers[name] = manifest.Bundle{Signed: b.Signed, Files: files}
+		kept.Taggers[name] = wireregistry.Bundle{Signed: b.Signed, Files: files}
 		for plugin := range kept.Upscalers[name] {
 			if !m.IsWithdrawn(pluginsDir, plugin) {
 				return fmt.Errorf("an upscaler is named %s: %w", name, ErrNotModel)
@@ -341,10 +341,10 @@ func (r *Received) Accept(b manifest.Bundle) error {
 				return fmt.Errorf("a tagger is named %s: %w", name, ErrNotModel)
 			}
 			if kept.Upscalers[name] == nil {
-				kept.Upscalers[name] = map[string]manifest.Bundle{}
+				kept.Upscalers[name] = map[string]wireregistry.Bundle{}
 			}
 			p := pluginPath(plugin)
-			kept.Upscalers[name][plugin] = manifest.Bundle{Signed: b.Signed, Files: map[string][]byte{p: b.Files[p]}}
+			kept.Upscalers[name][plugin] = wireregistry.Bundle{Signed: b.Signed, Files: map[string][]byte{p: b.Files[p]}}
 		}
 	}
 	upscalers := r.resolve(kept, m)

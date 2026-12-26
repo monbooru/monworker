@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/monbooru/monworker/internal/shared/worker"
+	"github.com/monbooru/monwire/worker"
 )
 
 func writeLabelFile(t *testing.T, name, body string) string {

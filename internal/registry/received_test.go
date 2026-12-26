@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
+	wireregistry "github.com/monbooru/monwire/registry"
 	"github.com/monbooru/monworker/internal/registry"
-	"github.com/monbooru/monworker/internal/shared/manifest"
 )
 
 type signer struct {
@@ -35,24 +35,24 @@ func newSigner(t *testing.T) signer {
 	return signer{pub, priv}
 }
 
-func (s signer) bundle(t *testing.T, at time.Time, files map[string]string, withdrawn ...string) manifest.Bundle {
+func (s signer) bundle(t *testing.T, at time.Time, files map[string]string, withdrawn ...string) wireregistry.Bundle {
 	t.Helper()
 	return s.bundleListing(t, at, files, nil, withdrawn...)
 }
 
-func (s signer) bundleListing(t *testing.T, at time.Time, files, others map[string]string, withdrawn ...string) manifest.Bundle {
+func (s signer) bundleListing(t *testing.T, at time.Time, files, others map[string]string, withdrawn ...string) wireregistry.Bundle {
 	t.Helper()
-	var gone []manifest.Withdrawn
+	var gone []wireregistry.Withdrawn
 	for _, name := range withdrawn {
-		gone = append(gone, manifest.Withdrawn{Kind: "taggers", Name: name})
+		gone = append(gone, wireregistry.Withdrawn{Kind: "taggers", Name: name})
 	}
 	return s.sign(t, at, files, others, gone...)
 }
 
-func (s signer) sign(t *testing.T, at time.Time, files, others map[string]string, withdrawn ...manifest.Withdrawn) manifest.Bundle {
+func (s signer) sign(t *testing.T, at time.Time, files, others map[string]string, withdrawn ...wireregistry.Withdrawn) wireregistry.Bundle {
 	t.Helper()
-	m := manifest.Manifest{Format: 1, At: at, Files: map[string]string{}, Withdrawn: withdrawn}
-	b := manifest.Bundle{Files: map[string][]byte{}}
+	m := wireregistry.Manifest{Format: 1, At: at, Files: map[string]string{}, Withdrawn: withdrawn}
+	b := wireregistry.Bundle{Files: map[string][]byte{}}
 	for p, data := range others {
 		sum := sha256.Sum256([]byte(data))
 		m.Files[p] = hex.EncodeToString(sum[:])
@@ -66,7 +66,7 @@ func (s signer) sign(t *testing.T, at time.Time, files, others map[string]string
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.Signed = manifest.Signed{Manifest: body, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(s.priv, body))}
+	b.Signed = wireregistry.Signed{Manifest: body, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(s.priv, body))}
 	return b
 }
 
@@ -89,7 +89,7 @@ func TestAReceivedTaggerIsKeptAcrossARestart(t *testing.T) {
 			t.Errorf("taggers = %v, want new and wd-swinv2", got.Taggers())
 		}
 	}
-	if err := again.Accept(s.bundle(t, day.Add(-time.Hour), files)); !errors.Is(err, manifest.ErrOlder) {
+	if err := again.Accept(s.bundle(t, day.Add(-time.Hour), files)); !errors.Is(err, wireregistry.ErrOlder) {
 		t.Errorf("an older manifest after a restart: %v", err)
 	}
 }
@@ -102,12 +102,12 @@ func TestABundleThatDoesNotCheckIsRefused(t *testing.T) {
 	other := newSigner(t)
 	for _, tc := range []struct {
 		name string
-		b    manifest.Bundle
+		b    wireregistry.Bundle
 		want error
 	}{
-		{"a file changed", tampered, manifest.ErrNotListed},
-		{"another key", other.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`}), manifest.ErrSignature},
-		{"a withdrawn tagger", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`}, "new"), manifest.ErrWithdrawn},
+		{"a file changed", tampered, wireregistry.ErrNotListed},
+		{"another key", other.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`}), wireregistry.ErrSignature},
+		{"a withdrawn tagger", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`}, "new"), wireregistry.ErrWithdrawn},
 		{"a model.json of a later version", s.bundle(t, day, map[string]string{"taggers/wd-swinv2/model.json": `{"version":2}`}), registry.ErrNotModel},
 		{"a model.json that does not parse", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1`}), registry.ErrNotModel},
 		{"a plugin", s.bundle(t, day, map[string]string{"plugins/x.json": `{}`}), registry.ErrNotModel},
@@ -119,7 +119,7 @@ func TestABundleThatDoesNotCheckIsRefused(t *testing.T) {
 		{"a plugin's model of another kind", s.bundle(t, day, map[string]string{"plugins/up.json": strings.Replace(declares(4, "up"), "upscaler", "tagger", 1)}), registry.ErrNotModel},
 		{"an upscaler named as a legacy tagger", s.bundle(t, day, map[string]string{"plugins/up.json": declares(4, "joytag")}), registry.ErrNotModel},
 		{"a tagger and an upscaler of one name", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`, "plugins/up.json": declares(4, "new")}), registry.ErrNotModel},
-		{"a withdrawn plugin", s.sign(t, day, map[string]string{"plugins/up.json": declares(4, "up")}, nil, manifest.Withdrawn{Kind: "plugins", Name: "up"}), manifest.ErrWithdrawn},
+		{"a withdrawn plugin", s.sign(t, day, map[string]string{"plugins/up.json": declares(4, "up")}, nil, wireregistry.Withdrawn{Kind: "plugins", Name: "up"}), wireregistry.ErrWithdrawn},
 		{"a file in a folder", s.bundle(t, day, map[string]string{"taggers/new/model.json": `{"version":1}`, "taggers/new/a/b.json": `{}`}), registry.ErrNotModel},
 	} {
 		if err := r.Accept(tc.b); !errors.Is(err, tc.want) {
@@ -236,7 +236,7 @@ func TestAKeptFileItsManifestDoesNotListIsNotRead(t *testing.T) {
 	if err := json.Unmarshal(data, &kept); err != nil {
 		t.Fatal(err)
 	}
-	var taggers map[string]manifest.Bundle
+	var taggers map[string]wireregistry.Bundle
 	if err := json.Unmarshal(kept["taggers"], &taggers); err != nil {
 		t.Fatal(err)
 	}
@@ -275,8 +275,8 @@ func TestAReaderSeesWhatAnotherProcessTook(t *testing.T) {
 func TestAManifestMoreThanAWeekOldIsRefused(t *testing.T) {
 	s := newSigner(t)
 	r := registry.NewReceived(filepath.Join(t.TempDir(), "r.json"), s.pub)
-	old := time.Now().Add(-manifest.MaxAge - time.Hour)
-	if err := r.Accept(s.bundle(t, old, map[string]string{"taggers/new/model.json": `{"version":1}`})); !errors.Is(err, manifest.ErrStale) {
+	old := time.Now().Add(-wireregistry.MaxAge - time.Hour)
+	if err := r.Accept(s.bundle(t, old, map[string]string{"taggers/new/model.json": `{"version":1}`})); !errors.Is(err, wireregistry.ErrStale) {
 		t.Errorf("a manifest past a week: %v", err)
 	}
 	if len(r.Taggers()) != 0 {
@@ -287,8 +287,8 @@ func TestAManifestMoreThanAWeekOldIsRefused(t *testing.T) {
 func TestAReceivedTaggerStaysOnceItsManifestIsAWeekOld(t *testing.T) {
 	s := newSigner(t)
 	file := filepath.Join(t.TempDir(), "r.json")
-	b := s.bundle(t, time.Now().Add(-manifest.MaxAge-time.Hour), map[string]string{"taggers/new/model.json": `{"version":1}`})
-	data, err := json.Marshal(map[string]any{"manifest": b.Manifest, "signature": b.Signature, "taggers": map[string]manifest.Bundle{"new": b}})
+	b := s.bundle(t, time.Now().Add(-wireregistry.MaxAge-time.Hour), map[string]string{"taggers/new/model.json": `{"version":1}`})
+	data, err := json.Marshal(map[string]any{"manifest": b.Manifest, "signature": b.Signature, "taggers": map[string]wireregistry.Bundle{"new": b}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,10 +324,10 @@ func scaleOf(t *testing.T, r *registry.Received, name string) int {
 	return m.Scale
 }
 
-func withdrawn(plugins ...string) []manifest.Withdrawn {
-	var out []manifest.Withdrawn
+func withdrawn(plugins ...string) []wireregistry.Withdrawn {
+	var out []wireregistry.Withdrawn
 	for _, name := range plugins {
-		out = append(out, manifest.Withdrawn{Kind: "plugins", Name: name})
+		out = append(out, wireregistry.Withdrawn{Kind: "plugins", Name: name})
 	}
 	return out
 }
@@ -358,7 +358,7 @@ func TestTheUpscalersAPluginDeclaresAreKeptBesideTheTaggers(t *testing.T) {
 	if err := r.Accept(s.bundle(t, day, map[string]string{"plugins/other.json": declares(4, "a")})); !errors.Is(err, registry.ErrNotModel) {
 		t.Errorf("an upscaler named as a kept tagger: %v", err)
 	}
-	if err := r.Accept(s.sign(t, day, nil, nil, manifest.Withdrawn{Kind: "taggers", Name: "viewer"}, manifest.Withdrawn{Kind: "plugins", Name: "a"})); err != nil || len(r.Upscalers()) != 2 || len(r.Taggers()) != 1 {
+	if err := r.Accept(s.sign(t, day, nil, nil, wireregistry.Withdrawn{Kind: "taggers", Name: "viewer"}, wireregistry.Withdrawn{Kind: "plugins", Name: "a"})); err != nil || len(r.Upscalers()) != 2 || len(r.Taggers()) != 1 {
 		t.Errorf("a withdrawal of the other kind's name: %v, upscalers %v, taggers %v", err, r.Upscalers(), r.Taggers())
 	}
 	if err := r.Accept(s.sign(t, day, nil, nil, withdrawn("viewer")...)); err != nil || len(r.Upscalers()) != 0 || !r.Has("up") || scaleOf(t, r, "up") != 4 {

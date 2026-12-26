@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/monbooru/monwire/worker"
 	"github.com/monbooru/monworker/internal/ipc"
 	"github.com/monbooru/monworker/internal/models"
-	"github.com/monbooru/monworker/internal/shared/worker"
 	ort "github.com/yalue/onnxruntime_go"
 )
 

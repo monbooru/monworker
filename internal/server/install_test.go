@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/monbooru/monworker/internal/shared/worker"
+	"github.com/monbooru/monwire/worker"
 )
 
 const newWeights = "new weights"
