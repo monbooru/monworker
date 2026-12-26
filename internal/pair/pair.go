@@ -27,21 +27,23 @@ type Offer struct {
 // paired with that monbooru offers again only once monbooru says it no
 // longer knows it.
 func (o Offer) Run(ctx context.Context) {
-	pairing.Offer{
-		Peer:     o.Monbooru,
-		PeerName: monwire.AppMonbooru,
-		Noun:     "worker",
-		NotKept:  "give the worker's user the folder and restart it",
+	k := keeper{o.Store}
+	(&pairing.Ask{
+		Base:    func() string { return o.Monbooru },
+		Peer:    monwire.AppMonbooru,
+		Noun:    "the worker",
+		NotKept: "give the worker's user the folder and restart it",
 		Request: pair.Request{
 			App: monwire.AppMonworker, Label: o.Name, URL: o.Self,
 			RequestedScopes: []string{}, Version: o.Version,
 		},
-		Keeper: keeper{o.Store},
+		Keep:   k.Put,
+		Keeper: k,
 		Infof:  logx.Infof,
 		Warnf:  logx.Warnf,
 		Poll:   o.Poll,
 		Retry:  o.Retry,
-	}.Run(ctx)
+	}).Run(ctx)
 }
 
 type keeper struct{ s *config.Store }

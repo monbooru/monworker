@@ -278,7 +278,7 @@ func (s *Server) pairRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if found {
-		logx.Infof("pair: monbooru removed this worker")
+		logx.Infof("pairing: monbooru removed this worker")
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
