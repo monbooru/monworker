@@ -71,7 +71,7 @@ services:
           devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
 ```
 
-The images are `latest` (CPU), `latest-cuda` (NVIDIA) and `latest-webgpu` (AMD or Intel GPU, given `/dev/dri`; also tagged `latest-openvino`). After launching it, approve the worker in monbooru under **Settings → Auto-Tagger**.
+The images are `latest` (CPU), `latest-cuda` (NVIDIA) and `latest-webgpu` (AMD or Intel GPU, given `/dev/dri`; also tagged `latest-openvino`). After launching it, approve the worker in monbooru under **Settings → Workers** (**Auto-Tagger** before v2.0.0).
 
 | Variable | Default | |
 | --- | --- | --- |
