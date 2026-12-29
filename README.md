@@ -85,7 +85,7 @@ The images are `latest` (CPU), `latest-cuda` (NVIDIA) and `latest-webgpu` (AMD o
 | `MONWORKER_IDLE_MINUTES` | 15 | minutes unused before the models are unloaded and the memory, VRAM included, is given back; 0 is half a minute |
 | `MONWORKER_LISTEN` | `0.0.0.0:8457` | address to listen on |
 
-The [documentation](https://monbooru.github.io/mondocs/advanced/workers.html#monworkers-settings) lists the other settings.
+The [documentation](https://docs.monbooru.com/advanced/workers.html#monworkers-settings) lists the other settings.
 
 ## Warning
 
