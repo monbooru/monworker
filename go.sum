@@ -1,9 +1,9 @@
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
-github.com/monbooru/moncore v0.0.0-20261227143926-fd3dab6c931d h1:R8qs7h5l3dIMa6e07Nlbz11/A2QQXti/xIikRS1pk80=
-github.com/monbooru/moncore v0.0.0-20261227143926-fd3dab6c931d/go.mod h1:D+CSxQFTqa0FqD1MjVu1Ucgt/ZxAVaTCHrlnfOcmkGo=
-github.com/monbooru/monwire v0.0.0-20261227142921-ac6f29d35659 h1:K5NsMlVqN2PMe+QAAikqnqV7QVAnAQ2ks6w/9wiVFgs=
-github.com/monbooru/monwire v0.0.0-20261227142921-ac6f29d35659/go.mod h1:jaWd+YABf1Ua+m5yOeWZnXRRgIz5YDlJlN3Csr/ji1c=
+github.com/monbooru/moncore v0.0.0-20261228165932-41b26f8adf55 h1:yGdZ2QT7/NOwQ4a5B0sTYo6mJg/KHHXviu8Be9za83E=
+github.com/monbooru/moncore v0.0.0-20261228165932-41b26f8adf55/go.mod h1:BfQpuhufnhLEIWOnO2lrugIfDR50prgOgooHH+CNAb4=
+github.com/monbooru/monwire v0.0.0-20261228165344-1b96d2ad127c h1:6lPtf2Qdjidw7FEdQ5JyUPEbyR5Nn4ltR3aamj5qE7w=
+github.com/monbooru/monwire v0.0.0-20261228165344-1b96d2ad127c/go.mod h1:jaWd+YABf1Ua+m5yOeWZnXRRgIz5YDlJlN3Csr/ji1c=
 github.com/yalue/onnxruntime_go v1.38.0 h1:rbEIjA428hAv5QD71NpkH7TT/Sg89cAuj8bRuwt8ZxQ=
 github.com/yalue/onnxruntime_go v1.38.0/go.mod h1:b4X26A8pekNb1ACJ58wAXgNKeUCGEAQ9dmACut9Sm/4=
 golang.org/x/image v0.48.0 h1:1AvuPcuoOTJpA7s4VZ5umrb90T3So0rkB/bSGmxkxik=
