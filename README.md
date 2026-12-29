@@ -50,7 +50,7 @@ Machine Learning worker`"])
 
 - **monworker**: this application; runs monbooru's machine learning models.
 - **[monbooru](https://github.com/monbooru/monbooru)**: self-hosted booru; organizes, tags, and serves your collection.
-- **[monloader](https://github.com/monbooru/monloader)**: downloader; fetches images from the web and pushes them into monbooru.
+- **[monloader](https://github.com/monbooru/monloader)**: downloader; fetches images and their tags from the web into monbooru, and finds tags for the files already in it.
 - **[monsender](https://github.com/monbooru/monsender)**: browser extension; sends the URL of the page you're browsing to monloader.
 
 ## Install
