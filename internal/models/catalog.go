@@ -18,8 +18,6 @@ import (
 )
 
 const (
-	dispatchSchemaVersion = 1
-
 	modelManifest = "model.json"
 	stockProfile  = "profile_default.json"
 	stockDispatch = "dispatch_default.json"
@@ -192,23 +190,18 @@ func (c catalogEntry) hostCommand() string {
 
 func shellSingleQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-type dispatchDoc struct {
-	Version int              `json:"version"`
-	Rules   []worker.Mapping `json:"rules"`
-}
-
 func StockMappings(modelsDir, name string) []worker.Mapping {
 	data, source, err := stockFile(modelsDir, name, stockDispatch)
 	if err != nil {
 		return nil
 	}
-	var doc dispatchDoc
+	var doc worker.DispatchFile
 	if err := json.Unmarshal(data, &doc); err != nil {
 		logx.Warnf("models: %s dispatch: parse failed: %v", source, err)
 		return nil
 	}
-	if doc.Version != dispatchSchemaVersion {
-		logx.Warnf("models: %s dispatch: schema version %d unsupported (want %d)", source, doc.Version, dispatchSchemaVersion)
+	if doc.Version != worker.DispatchVersion {
+		logx.Warnf("models: %s dispatch: schema version %d unsupported (want %d)", source, doc.Version, worker.DispatchVersion)
 		return nil
 	}
 	return doc.Rules

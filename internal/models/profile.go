@@ -16,8 +16,6 @@ import (
 	"github.com/monbooru/monwire/worker"
 )
 
-const profileSchemaVersion = 1
-
 // Profile fields left zero defer to the previous resolution layer, so a
 // sidecar can override a single axis.
 type Profile struct {
@@ -242,22 +240,23 @@ func parseSidecarProfile(modelPath, taggerName string) (Profile, bool, error) {
 	return profile, ok, err
 }
 
-type profileDoc struct {
-	Version int     `json:"version"`
-	Profile Profile `json:"profile"`
-}
-
 // parseProfileDoc passes over a document of another schema version.
 func parseProfileDoc(data []byte, source string) (Profile, bool, error) {
-	var doc profileDoc
+	var doc worker.ProfileFile
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return Profile{}, false, err
 	}
-	if doc.Version != profileSchemaVersion {
-		logx.Warnf("models: %s profile schema version %d unsupported (want %d)", source, doc.Version, profileSchemaVersion)
+	var p Profile
+	if len(doc.Profile) > 0 {
+		if err := json.Unmarshal(doc.Profile, &p); err != nil {
+			return Profile{}, false, err
+		}
+	}
+	if doc.Version != worker.ProfileVersion {
+		logx.Warnf("models: %s profile schema version %d unsupported (want %d)", source, doc.Version, worker.ProfileVersion)
 		return Profile{}, false, nil
 	}
-	return doc.Profile, true, nil
+	return p, true, nil
 }
 
 func SidecarProfileFields(modelPath, taggerName string) []string {
