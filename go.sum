@@ -1,7 +1,7 @@
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
-github.com/monbooru/moncore v0.0.0-20261230095713-878be3dafcdf h1:K3XN22C7W5pJn4M7FWez5fgA40gRxyGga2lU72/wdJs=
-github.com/monbooru/moncore v0.0.0-20261230095713-878be3dafcdf/go.mod h1:WIvsm4J/Ob7ZK9rERkPcrma82KEZ+75nTXmXb4UuZ9k=
+github.com/monbooru/moncore v0.0.0-20261230124225-153863270519 h1:zfDVlfaJjzehD8QBtRKxHLGkiXgrTtAAVpKv6DDlpEU=
+github.com/monbooru/moncore v0.0.0-20261230124225-153863270519/go.mod h1:WIvsm4J/Ob7ZK9rERkPcrma82KEZ+75nTXmXb4UuZ9k=
 github.com/monbooru/monwire v0.0.0-20261229191309-ac907840ebdf h1:urR3c2ewOlnAwW7Cfh5rcjngJmTNSuspQPlS/EGI8nA=
 github.com/monbooru/monwire v0.0.0-20261229191309-ac907840ebdf/go.mod h1:jaWd+YABf1Ua+m5yOeWZnXRRgIz5YDlJlN3Csr/ji1c=
 github.com/yalue/onnxruntime_go v1.38.0 h1:rbEIjA428hAv5QD71NpkH7TT/Sg89cAuj8bRuwt8ZxQ=
